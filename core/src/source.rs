@@ -1,6 +1,10 @@
 //! Where SQL runs, in one of two modes.
 //!
-//! **Attach mode** is `Target::Local`: statements run as typed, and an attached
+//! Both modes start from the same ATTACH, which is setup and not a mode: it
+//! makes a named local handle, and the modes differ only in how a query reaches
+//! the data through it.
+//!
+//! **Catalog mode** is `Target::Local`: statements run as typed, and an attached
 //! database is reached through its catalog, `pg.public.orders` and so on. This
 //! is the ordinary way to use DuckDB and it is what Postgres, MySQL, SQLite and
 //! DuckDB files want.
@@ -14,7 +18,10 @@
 //! written for that engine rather than for DuckDB.
 //!
 //! All three wrappers take `(attached database name, sql)`, so one shape covers
-//! them and adding another engine is one line in `passthrough_func`.
+//! them and adding another engine is one line in `passthrough_func`. Taking the
+//! name rather than a URI is why passthrough needs the ATTACH as much as
+//! catalog mode does, and why an ATTACH can never itself be wrapped: the
+//! wrapper's first argument is what the ATTACH creates.
 
 use duckdb::Connection;
 

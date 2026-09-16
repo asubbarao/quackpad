@@ -106,14 +106,18 @@ live session, and appends it to `startup.sql` so it survives the next launch.
 Kinds are `quack`, `postgres`, `mysql`, `sqlite` and `duckdb`; add `read_only=true`
 or `persist=false` as needed.
 
-## Attach mode and passthrough mode
+## Catalog mode and passthrough mode
 
 There are two ways a statement can reach an attached database.
 
-**Attach mode** (the `local` target) runs it as typed and reaches the database
-through its catalog — `pg.public.orders`. DuckDB does the parsing and planning,
-pushing filters and projections down. This is the normal way to use DuckDB and
-the right one for Postgres, MySQL, SQLite and DuckDB files.
+Both start from the same `ATTACH`, which is setup rather than a mode: it makes
+a named local handle, and the two modes differ only in how a query then reaches
+the data through it.
+
+**Catalog mode** (the `local` target) runs the statement as typed and reaches
+the database through its catalog — `pg.public.orders`. DuckDB does the parsing
+and planning, pushing filters and projections down. This is the normal way to
+use DuckDB and the right one for Postgres, MySQL, SQLite and DuckDB files.
 
 **Passthrough mode** (target = a database name) hands each statement whole to
 the server that owns the data, wrapped in that engine's own execution function
@@ -122,6 +126,12 @@ parser, planner and session see it. Use it when the SQL is written for that
 engine rather than for DuckDB. Quack has no choice: scans through a Quack
 `ATTACH` do not handle non-`main` schemas and allow only one remote table per
 query, so a Quack database is picked automatically at launch.
+
+The wrappers Quackpad uses take an *attached database name*, so passthrough
+needs the ATTACH too. (`quack_query` takes a URI and token instead and needs no
+ATTACH, but then every statement repeats the token and there is no session to
+read a catalog from.) This is why an ATTACH can never itself be wrapped: the
+wrapper's first argument is what the ATTACH creates.
 
 Cmd+Shift+T, the status bar badge, or `scripts/quackpad target <name|local>`
 switches between them.
