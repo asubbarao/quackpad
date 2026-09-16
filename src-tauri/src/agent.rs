@@ -224,7 +224,7 @@ fn connect(app: &AppHandle, body: &Value) -> Result<Value, String> {
     let statements = connect_sql(&spec)?;
     let sql = statements.join(";\n") + ";";
 
-    let response = ask(app, |tx| Job::Run(sql.clone(), 1, tx))?;
+    let response = ask(app, |tx| Job::Connect(sql.clone(), tx))?;
     if let Some(error) = &response.error {
         return Err(error.message.clone());
     }

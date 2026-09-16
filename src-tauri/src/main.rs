@@ -56,6 +56,10 @@ enum Job {
     /// Runs the startup SQL locally, then selects the run target.
     Startup(String, String, Sender<RunResponse>),
     Run(String, usize, Sender<RunResponse>),
+    /// Attaching always happens in the local session, whatever the run target
+    /// is. An ATTACH is what creates the local handle to a server, so sending
+    /// one through a passthrough wrapper would attach it on the far side.
+    Connect(String, Sender<RunResponse>),
     Catalog(Sender<Catalog>),
     SetTarget(String, Sender<Result<(), String>>),
     /// Lint request tagged with its generation; stale ones are skipped.
@@ -160,6 +164,13 @@ fn start_session(state: &AppState) -> Result<RunResponse, String> {
                     }
                     Job::Run(sql, limit, reply) => {
                         let _ = reply.send(engine.run(&sql, limit));
+                    }
+                    Job::Connect(sql, reply) => {
+                        let previous = engine.target().clone();
+                        engine.set_target(Target::Local);
+                        let report = engine.run(&sql, 1);
+                        engine.set_target(previous);
+                        let _ = reply.send(report);
                     }
                     Job::Catalog(reply) => {
                         let _ = reply.send(read_catalog(engine.connection(), engine.target()));

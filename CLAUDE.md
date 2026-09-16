@@ -81,6 +81,10 @@ unauthenticated `/health`.
 - Linting (`core/src/lint.rs`) must never execute user SQL: local statements
   are only prepared, Quack statements are wrapped in EXPLAIN, and statements
   with bind-time side effects are skipped.
+- Attaching runs in the local session whatever the run target is (`Job::Connect`).
+  An ATTACH is what creates the local handle to a server, so wrapping one in
+  `quack_query_by_name` attaches it on the far side instead — which is a real
+  side effect on someone else's server, not just a no-op.
 - The control server binds 127.0.0.1 only and its token comes from
   /dev/urandom; `agent.json` is written 0600. Holding that token means running
   SQL in the person's session, so neither of those is optional.
