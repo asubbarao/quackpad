@@ -1,0 +1,221 @@
+// Drives the built frontend (mock backend) in Chromium.
+// Usage: npm run build && npm run test:ui
+// First time on a machine: npx playwright install chromium
+import { createRequire } from "node:module";
+import { execSync, spawn } from "node:child_process";
+import assert from "node:assert/strict";
+
+const require = createRequire(import.meta.url);
+let playwright;
+try {
+  playwright = require("playwright");
+} catch {
+  const root = execSync("npm root -g").toString().trim();
+  playwright = require(`${root}/playwright`);
+}
+
+const PORT = 4174;
+const server = spawn(process.execPath, ["node_modules/vite/bin/vite.js", "preview", "--port", String(PORT), "--strictPort"], { stdio: "pipe" });
+await new Promise((resolve, reject) => {
+  server.stdout.on("data", (d) => d.toString().includes("localhost") && resolve());
+  server.on("exit", (c) => reject(new Error(`preview exited ${c}`)));
+  setTimeout(() => reject(new Error("preview timeout")), 20000);
+});
+
+const browser = await playwright.chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+const errors = [];
+page.on("pageerror", (e) => errors.push(e));
+let failures = 0;
+
+async function test(name, fn) {
+  try {
+    await fn();
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failures++;
+    console.log(`FAIL ${name}\n     ${e.message.split("\n").join("\n     ")}`);
+    await page.screenshot({ path: `tests/fail-${name.replace(/\W+/g, "_")}.png` });
+  }
+}
+
+const MOD = "Control"; // Monaco maps CtrlCmd to Cmd on macOS, Ctrl here.
+const lastRun = () => page.evaluate(() => window.__mock.runs.at(-1));
+async function setText(text) {
+  await page.click(".monaco-editor .view-lines");
+  await page.keyboard.press(`${MOD}+A`);
+  await page.keyboard.press("Delete");
+  await page.keyboard.insertText(text);
+}
+async function runKey() {
+  await page.keyboard.press(`${MOD}+Enter`);
+  await page.waitForFunction(() => !document.body.classList.contains("running"));
+  await page.waitForTimeout(50);
+}
+async function suggestions() {
+  await page.waitForSelector(".suggest-widget.visible .monaco-list-row", { timeout: 3000 });
+  return page.$$eval(".suggest-widget.visible .monaco-list-row", (rows) => rows.map((r) => r.getAttribute("aria-label") ?? r.textContent));
+}
+
+await page.goto(`http://localhost:${PORT}/`);
+await page.waitForSelector(".monaco-editor .view-lines");
+await page.waitForFunction(() => document.getElementById("status-left").textContent.includes("Connected"));
+
+await test("loads saved page", async () => {
+  const text = await page.$eval(".monaco-editor .view-lines", (e) => e.textContent);
+  assert.match(text.replace(/ /g, " "), /select 42 as answer/);
+});
+
+await test("Cmd+Enter with no selection runs the whole page", async () => {
+  await setText("select 1;\nselect 2;\nselect 3");
+  await page.keyboard.press(`${MOD}+Home`);
+  await runKey();
+  assert.equal(await lastRun(), "select 1;\nselect 2;\nselect 3");
+  const cells = await page.$$eval(".grid-cell:not(.grid-gutter)", (c) => c.map((x) => x.textContent));
+  assert.ok(cells.some((c) => c.includes("select 1;")), cells.join("|"));
+  assert.match(await page.textContent("#status-left"), /3 statements/);
+});
+
+await test("Cmd+Enter with a selection runs only the selection", async () => {
+  await page.keyboard.press(`${MOD}+Home`);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  await runKey();
+  assert.equal(await lastRun(), "select 2;");
+});
+
+await test("error marks the failing statement and shows the message", async () => {
+  await setText("select 1;\nselect boom;\nselect 3");
+  await page.keyboard.press(`${MOD}+Home`);
+  await runKey();
+  const msg = await page.textContent(".grid-message");
+  assert.match(msg, /Statement 2 of 3 \(line 2\): Catalog Error: boom/);
+  await page.waitForSelector(".squiggly-error", { timeout: 2000 });
+  assert.match(await page.textContent("#status-left"), /Error/);
+});
+
+await test("function completion inserts call and shows parameter hints", async () => {
+  await setText("select regexp_rep");
+  const items = await suggestions();
+  assert.ok(items.some((i) => i.includes("regexp_replace")), items.join("|"));
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".parameter-hints-widget.visible", { timeout: 3000 });
+  const hint = await page.textContent(".parameter-hints-widget.visible");
+  assert.match(hint, /string VARCHAR/);
+  assert.match(hint, /regexp_replace/);
+  const line = await page.$eval(".monaco-editor .view-lines", (e) => e.textContent.replace(/ /g, " "));
+  assert.match(line, /select regexp_replace\(\)/);
+  await page.keyboard.type("'a', ");
+  await page.waitForTimeout(300);
+  const active = await page.$eval(".parameter-hints-widget.visible .parameter.active", (e) => e.textContent);
+  assert.equal(active, "regex VARCHAR");
+});
+
+await test("alias.column completion", async () => {
+  await page.keyboard.press("Escape");
+  await setText("select e. from events e");
+  await page.keyboard.press(`${MOD}+Home`);
+  for (let i = 0; i < "select e.".length; i++) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press(`${MOD}+Space`);
+  const items = await suggestions();
+  assert.ok(items.some((i) => i.includes("event_type")), items.join("|"));
+  assert.ok(!items.some((i) => i.includes("regexp_replace")), "functions should not appear after alias.");
+});
+
+await test("tables prioritised after FROM, qualified outside current schema", async () => {
+  await page.keyboard.press("Escape");
+  await setText("select * from ord");
+  const items = await suggestions();
+  assert.ok(items.some((i) => i.includes("remote.sales.orders")), items.join("|"));
+});
+
+await test("extension index functions are offered", async () => {
+  await page.keyboard.press("Escape");
+  await setText("select h3_latlng");
+  const items = await suggestions();
+  assert.ok(items.some((i) => i.includes("h3_latlng_to_cell")), items.join("|"));
+});
+
+await test("large results are virtualised", async () => {
+  await page.keyboard.press("Escape");
+  await setText("select many");
+  await runKey();
+  const n = await page.$$eval(".grid-gutter", (c) => c.length);
+  assert.ok(n > 5 && n < 200, `rendered ${n} rows`);
+  assert.match(await page.textContent("#status-left"), /5,000 rows/);
+  await page.$eval(".grid-scroller", (s) => (s.scrollTop = 24 * 4000));
+  await page.waitForTimeout(100);
+  const first = await page.$eval(".grid-gutter", (g) => Number(g.textContent));
+  assert.ok(first > 3900, `first rendered row ${first}`);
+});
+
+await test("grid selection copies TSV", async () => {
+  await page.$eval(".grid-scroller", (s) => (s.scrollTop = 0));
+  await page.waitForTimeout(100);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.click('.grid-cell[data-r="1"][data-c="1"]');
+  await page.click('.grid-cell[data-r="2"][data-c="1"]', { modifiers: ["Shift"] });
+  await page.keyboard.press(`${MOD}+C`);
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(clip, "n\n1\n2");
+});
+
+await test("page autosaves", async () => {
+  await setText("select 'autosaved'");
+  await page.waitForTimeout(700);
+  assert.equal(await page.evaluate(() => window.__mock.files.page), "select 'autosaved'");
+});
+
+await test("Cmd+. cancels a running query", async () => {
+  await page.evaluate(() => (window.__mock.delayMs = 800));
+  await page.click(".monaco-editor .view-lines");
+  await page.keyboard.press(`${MOD}+Enter`);
+  await page.waitForTimeout(100);
+  assert.match(await page.textContent("#status-left"), /Running/);
+  await page.keyboard.press(`${MOD}+Period`);
+  await page.waitForTimeout(50);
+  assert.equal(await page.evaluate(() => window.__mock.cancels), 1);
+  await page.waitForFunction(() => !document.body.classList.contains("running"));
+  await page.evaluate(() => (window.__mock.delayMs = 0));
+});
+
+await test("startup SQL editor toggles with Cmd+, and Esc", async () => {
+  await page.click(".monaco-editor .view-lines");
+  await page.keyboard.press(`${MOD}+Comma`);
+  await page.waitForSelector("#banner:not([hidden])");
+  const text = await page.$eval(".monaco-editor .view-lines", (e) => e.textContent);
+  assert.match(text, /startup/);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("#banner", { state: "hidden" });
+});
+
+await test("run target shows and switches", async () => {
+  assert.equal(await page.textContent("#status-target"), "on remote (Quack)");
+  await page.click("#status-target");
+  await page.waitForFunction(() => document.getElementById("status-target").textContent === "local");
+  assert.equal(await page.evaluate(() => window.__mock.target), "local");
+  await page.click(".monaco-editor .view-lines");
+  await page.keyboard.press(`${MOD}+Shift+T`);
+  await page.waitForFunction(() => document.getElementById("status-target").textContent === "on remote (Quack)");
+});
+
+await test("schema sidebar toggles and inserts on double-click", async () => {
+  await page.keyboard.press(`${MOD}+B`);
+  await page.waitForSelector("#sidebar:not([hidden])");
+  await page.fill("#schema-filter", "event");
+  await page.waitForSelector(".tree-row.column");
+  await page.dblclick('.tree-row.column:has-text("event_type")');
+  const line = await page.$eval(".monaco-editor .view-lines", (e) => e.textContent.replace(/ /g, " "));
+  assert.match(line, /event_type/);
+});
+
+if (errors.length) {
+  failures++;
+  console.log("page errors:", errors.map(String));
+}
+await page.screenshot({ path: "tests/last-run.png" });
+await browser.close();
+server.kill();
+console.log(failures ? `${failures} failed` : "all passed");
+process.exit(failures ? 1 : 0);
