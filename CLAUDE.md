@@ -43,6 +43,30 @@ Read README.md first for what the app does.
      autocomplete labelled with its extension.
 7. Commit fixes with clear messages and push.
 
+## Driving the app as an agent (`scripts/quackpad`)
+
+The editor keeps one DuckDB session open for as long as its window is, so an
+agent that opens its own DuckDB connection sees a different database than the
+person does: none of their ATTACHes, temp tables or SET VARIABLEs. The app
+therefore serves its *own* session over HTTP on loopback, and writes the port
+and a bearer token to `agent.json` in the config directory when it starts.
+
+```bash
+scripts/quackpad status
+scripts/quackpad run 'select count(*) from dev.main.events'
+scripts/quackpad connect name=dev kind=quack dsn=quack:localhost:9494 token="$(cat ~/.duck/token)"
+scripts/quackpad set-page 'select 1'      # the open window updates
+```
+
+`connect` builds the ATTACH (and, for Quack, the scoped secret) from
+`core/src/connect.rs`, runs it in the live session and appends it to
+`startup.sql`, so the connection survives the next launch. Pass `persist=false`
+for a connection that should not.
+
+Endpoints are in `src-tauri/src/agent.rs`: `/status`, `/run`, `/catalog`,
+`/target`, `/page` (GET and POST), `/connect`, `/cancel`, `/reconnect`, and an
+unauthenticated `/health`.
+
 ## Design constraints (do not undo)
 
 - Statements to a Quack server go through `quack_query_by_name`, never through
@@ -57,6 +81,9 @@ Read README.md first for what the app does.
 - Linting (`core/src/lint.rs`) must never execute user SQL: local statements
   are only prepared, Quack statements are wrapped in EXPLAIN, and statements
   with bind-time side effects are skipped.
+- The control server binds 127.0.0.1 only and its token comes from
+  /dev/urandom; `agent.json` is written 0600. Holding that token means running
+  SQL in the person's session, so neither of those is optional.
 - Cmd+Enter semantics: selection if any, otherwise the whole page; all
   statements run in order, the last result is shown, errors stop the run.
 

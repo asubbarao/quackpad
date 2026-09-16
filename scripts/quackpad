@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Drive the running Quackpad from a shell or an agent.
+#
+# Quackpad keeps one DuckDB session open for as long as the window is, so
+# everything the person has attached, SET or created is visible here and
+# anything done here is visible to them. Opening a separate DuckDB connection
+# would see none of it, which is the whole reason this exists.
+#
+# The app writes its port and token to agent.json when it starts.
+set -euo pipefail
+
+CONFIG="${QUACKPAD_DIR:-$HOME/Library/Application Support/dev.quackpad.app}/agent.json"
+[ -r "$CONFIG" ] || { echo "Quackpad is not running (no $CONFIG)" >&2; exit 1; }
+
+url=$(/usr/bin/python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["url"])' "$CONFIG")
+token=$(/usr/bin/python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["token"])' "$CONFIG")
+
+api() { # api METHOD PATH [JSON-BODY]
+  curl -fsS -X "$1" "$url$2" \
+    -H "Authorization: Bearer $token" \
+    -H "Content-Type: application/json" \
+    ${3+--data-binary "$3"}
+}
+
+# Builds a JSON object from key=value pairs, so callers never hand-escape SQL.
+obj() { /usr/bin/python3 -c '
+import json, sys
+out = {}
+for arg in sys.argv[1:]:
+    k, _, v = arg.partition("=")
+    out[k] = {"true": True, "false": False}.get(v, v)
+print(json.dumps(out))' "$@"; }
+
+cmd=${1:-status}
+shift || true
+case "$cmd" in
+  status)    api GET  /status ;;
+  catalog)   api GET  /catalog ;;
+  page)      api GET  /page ;;
+  run)       api POST /run       "$(obj "sql=$*")" ;;
+  set-page)  api POST /page      "$(obj "text=$*")" ;;
+  target)    api POST /target    "$(obj "target=$1")" ;;
+  connect)   api POST /connect   "$(obj "$@")" ;;
+  cancel)    api POST /cancel ;;
+  reconnect) api POST /reconnect ;;
+  *)
+    cat >&2 <<'USAGE'
+usage: quackpad <command>
+
+  status                      where statements run, and what is attached
+  run <sql>                   run in the person's live session
+  catalog                     databases, schemas, tables, columns, functions
+  page                        read what is in the editor
+  set-page <sql>              replace the editor's page (the window updates)
+  target <name|local>         send statements to a server, or run them locally
+  connect name=dev kind=quack dsn=quack:localhost:9494 token=... [read_only=true] [persist=false]
+                              attach a database and remember it for next launch
+                              kinds: quack postgres mysql sqlite duckdb
+  cancel                      stop the running query
+  reconnect                   fresh session, rerunning the startup SQL
+USAGE
+    exit 2 ;;
+esac

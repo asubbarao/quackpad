@@ -85,6 +85,47 @@ name. Switching with Cmd+Shift+T saves the choice there.
 Quackpad bundles **DuckDB 1.5.5** (with JSON and Parquet built in), so the
 server should be on 1.5.x as well.
 
+## Driving it from an agent
+
+Quackpad keeps one DuckDB session open for as long as its window is, so
+everything you have attached, `SET` or created stays live. An agent that opened
+its own DuckDB connection would see none of that, so the app serves **its own
+session** over HTTP on loopback and writes the port and a bearer token to
+`agent.json` beside the other files.
+
+```bash
+scripts/quackpad status                       # where statements run, what is attached
+scripts/quackpad run 'select count(*) from events'
+scripts/quackpad catalog                      # databases, schemas, tables, columns, functions
+scripts/quackpad set-page 'select 1'          # the open window updates
+scripts/quackpad connect name=dev kind=quack dsn=quack:localhost:9494 token="$(cat ~/.duck/token)"
+```
+
+`connect` builds the `ATTACH` (and, for Quack, a scoped secret), runs it in the
+live session, and appends it to `startup.sql` so it survives the next launch.
+Kinds are `quack`, `postgres`, `mysql`, `sqlite` and `duckdb`; add `read_only=true`
+or `persist=false` as needed.
+
+## Attach mode and passthrough mode
+
+There are two ways a statement can reach an attached database.
+
+**Attach mode** (the `local` target) runs it as typed and reaches the database
+through its catalog — `pg.public.orders`. DuckDB does the parsing and planning,
+pushing filters and projections down. This is the normal way to use DuckDB and
+the right one for Postgres, MySQL, SQLite and DuckDB files.
+
+**Passthrough mode** (target = a database name) hands each statement whole to
+the server that owns the data, wrapped in that engine's own execution function
+(`quack_query_by_name`, `postgres_query`, `mysql_query`), so the *server's*
+parser, planner and session see it. Use it when the SQL is written for that
+engine rather than for DuckDB. Quack has no choice: scans through a Quack
+`ATTACH` do not handle non-`main` schemas and allow only one remote table per
+query, so a Quack database is picked automatically at launch.
+
+Cmd+Shift+T, the status bar badge, or `scripts/quackpad target <name|local>`
+switches between them.
+
 ## Build (macOS)
 
 Prerequisites, once:

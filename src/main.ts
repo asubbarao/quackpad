@@ -452,6 +452,12 @@ async function boot() {
     reportStartup(report);
     void refreshCatalog();
   });
+  // An agent can drive this same session through the control server. Reflect
+  // what it does here, or the next autosave would quietly undo its edit.
+  await backend.on<string>("page-replaced", (text) => {
+    if (models.page.getValue() !== text) models.page.setValue(text);
+  });
+  await backend.on<string>("agent-changed", () => void refreshCatalog());
   await backend.on<{ done: number; total: number; extension: string }>("index-progress", (p) => {
     indexNote = `indexing extensions ${p.done}/${p.total}`;
     updateRightStatus();

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agent;
+
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Sender};
@@ -11,7 +13,7 @@ use quackpad_core::catalog::{read_catalog, Catalog, FunctionInfo};
 use quackpad_core::engine::{Engine, InterruptHandleRef, RunResponse};
 use quackpad_core::ext_index::{self, ExtIndex, ExtRef};
 use quackpad_core::lint::{lint, Diagnostic, LintCache};
-use quackpad_core::source::{quack_databases, Target};
+use quackpad_core::source::{passthrough_func, remote_databases, Target};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -60,13 +62,24 @@ enum Job {
     Lint(u64, String, Sender<Option<Vec<Diagnostic>>>),
 }
 
+/// Picks where statements run. `local` is attach mode; naming a database is
+/// passthrough mode, which only databases with an execution function can do.
 fn resolve_target(engine: &Engine, wanted: &str) -> Result<Target, String> {
-    let quack = quack_databases(engine.connection());
+    let remotes = remote_databases(engine.connection());
     match wanted {
         "local" => Ok(Target::Local),
-        "auto" | "" => Ok(quack.into_iter().next().map_or(Target::Local, Target::Quack)),
-        name if quack.iter().any(|q| q == name) => Ok(Target::Quack(name.to_string())),
-        name => Err(format!("{name} is not a Quack-attached database")),
+        // Quack ATTACH scans are broken, so a Quack database has to default to
+        // passthrough. Postgres and MySQL read fine through their catalogs, so
+        // they stay in attach mode until someone asks for passthrough by name.
+        "auto" | "" => {
+            Ok(remotes.iter().find(|(_, t)| t == "quack").map_or(Target::Local, |(db, _)| Target::quack(db)))
+        }
+        name => match remotes.iter().find(|(db, _)| db == name) {
+            Some((db, kind)) => passthrough_func(kind)
+                .map(|func| Target::Remote { db: db.clone(), func: func.to_string() })
+                .ok_or_else(|| format!("{name} cannot run statements itself; use local")),
+            None => Err(format!("{name} is not an attached database that can run statements")),
+        },
     }
 }
 
@@ -270,7 +283,11 @@ fn save_text(state: State<'_, AppState>, name: String, text: String) -> Result<(
         "startup" => "startup.sql",
         _ => return Err(format!("unknown file {name}")),
     };
-    // Write-then-rename so a crash mid-save never leaves a truncated page.
+    write_text_file(&state, file, &text)
+}
+
+/// Write-then-rename so a crash mid-save never leaves a truncated page.
+fn write_text_file(state: &AppState, file: &str, text: &str) -> Result<(), String> {
     let tmp = state.path(&format!("{file}.tmp"));
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, state.path(file)).map_err(|e| e.to_string())
@@ -416,6 +433,12 @@ fn main() {
                 startup_report: Mutex::new(None),
                 indexing: Mutex::new(false),
             });
+            // The control server is how an agent reaches this session. Failing
+            // to start it must not stop the editor from opening.
+            match agent::start(app.handle()) {
+                Ok(url) => eprintln!("quackpad agent listening on {url}"),
+                Err(e) => eprintln!("quackpad agent did not start: {e}"),
+            }
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let state = handle.state::<AppState>();

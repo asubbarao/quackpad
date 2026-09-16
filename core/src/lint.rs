@@ -72,7 +72,7 @@ pub fn lint(conn: &Connection, target: &Target, sql: &str, cache: &mut LintCache
             continue;
         }
         let severity = if message.starts_with("Parser Error") { Severity::Error } else { Severity::Warning };
-        let (start, end) = locate(&message, sql, *span, matches!(target, Target::Quack(_)));
+        let (start, end) = locate(&message, sql, *span, matches!(target, Target::Remote { .. }));
         out.push(Diagnostic {
             severity,
             message: headline(&message),
@@ -86,7 +86,7 @@ pub fn lint(conn: &Connection, target: &Target, sql: &str, cache: &mut LintCache
 fn check(conn: &Connection, target: &Target, text: &str) -> Result<(), String> {
     match target {
         Target::Local => conn.prepare(text).map(|_| ()).map_err(err_text),
-        Target::Quack(_) => {
+        Target::Remote { .. } => {
             let q = wrap(target, &format!("EXPLAIN {text}"));
             let mut stmt = conn.prepare(&q).map_err(|e| clean_error(target, err_text(e)))?;
             stmt.execute([]).map(|_| ()).map_err(|e| clean_error(target, err_text(e)))

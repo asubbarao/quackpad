@@ -294,7 +294,7 @@ mod tests {
             10,
         );
         assert!(r.error.is_none(), "{:?}", r.error);
-        let target = Target::Quack("remote".into());
+        let target = Target::quack("remote");
         client.set_target(target.clone());
 
         let cat = read_catalog(client.connection(), &target);
