@@ -39,7 +39,15 @@ async function test(name, fn) {
   }
 }
 
-const MOD = "Control"; // Monaco maps CtrlCmd to Cmd on macOS, Ctrl here.
+// Monaco maps KeyMod.CtrlCmd to Cmd on macOS and Ctrl elsewhere, so the test
+// has to press what this platform's Monaco listens for.
+const MAC = process.platform === "darwin";
+const MOD = MAC ? "Meta" : "Control";
+// "go to start of file" is Cmd+Up on macOS, Ctrl+Home elsewhere.
+const TOP = MAC ? "Meta+ArrowUp" : "Control+Home";
+// Trigger-suggest is Ctrl+Space everywhere: CtrlCmd+Space off macOS,
+// WinCtrl+Space on macOS.
+const SUGGEST = "Control+Space";
 const lastRun = () => page.evaluate(() => window.__mock.runs.at(-1));
 async function setText(text) {
   await page.click(".monaco-editor .view-lines");
@@ -68,7 +76,7 @@ await test("loads saved page", async () => {
 
 await test("Cmd+Enter with no selection runs the whole page", async () => {
   await setText("select 1;\nselect 2;\nselect 3");
-  await page.keyboard.press(`${MOD}+Home`);
+  await page.keyboard.press(TOP);
   await runKey();
   assert.equal(await lastRun(), "select 1;\nselect 2;\nselect 3");
   const cells = await page.$$eval(".grid-cell:not(.grid-gutter)", (c) => c.map((x) => x.textContent));
@@ -77,7 +85,7 @@ await test("Cmd+Enter with no selection runs the whole page", async () => {
 });
 
 await test("Cmd+Enter with a selection runs only the selection", async () => {
-  await page.keyboard.press(`${MOD}+Home`);
+  await page.keyboard.press(TOP);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Home");
   await page.keyboard.press("Shift+End");
@@ -87,7 +95,7 @@ await test("Cmd+Enter with a selection runs only the selection", async () => {
 
 await test("error marks the failing statement and shows the message", async () => {
   await setText("select 1;\nselect boom;\nselect 3");
-  await page.keyboard.press(`${MOD}+Home`);
+  await page.keyboard.press(TOP);
   await runKey();
   const msg = await page.textContent(".grid-message");
   assert.match(msg, /Statement 2 of 3 \(line 2\): Catalog Error: boom/);
@@ -115,9 +123,9 @@ await test("function completion inserts call and shows parameter hints", async (
 await test("alias.column completion", async () => {
   await page.keyboard.press("Escape");
   await setText("select e. from events e");
-  await page.keyboard.press(`${MOD}+Home`);
+  await page.keyboard.press(TOP);
   for (let i = 0; i < "select e.".length; i++) await page.keyboard.press("ArrowRight");
-  await page.keyboard.press(`${MOD}+Space`);
+  await page.keyboard.press(SUGGEST);
   const items = await suggestions();
   assert.ok(items.some((i) => i.includes("event_type")), items.join("|"));
   assert.ok(!items.some((i) => i.includes("regexp_replace")), "functions should not appear after alias.");
@@ -184,8 +192,7 @@ await test("startup SQL editor toggles with Cmd+, and Esc", async () => {
   await page.click(".monaco-editor .view-lines");
   await page.keyboard.press(`${MOD}+Comma`);
   await page.waitForSelector("#banner:not([hidden])");
-  const text = await page.$eval(".monaco-editor .view-lines", (e) => e.textContent);
-  assert.match(text, /startup/);
+  await page.waitForFunction(() => /startup/.test(document.querySelector(".monaco-editor .view-lines")?.textContent ?? ""));
   await page.keyboard.press("Escape");
   await page.waitForSelector("#banner", { state: "hidden" });
 });
@@ -206,8 +213,8 @@ await test("schema sidebar toggles and inserts on double-click", async () => {
   await page.fill("#schema-filter", "event");
   await page.waitForSelector(".tree-row.column");
   await page.dblclick('.tree-row.column:has-text("event_type")');
-  const line = await page.$eval(".monaco-editor .view-lines", (e) => e.textContent.replace(/ /g, " "));
-  assert.match(line, /event_type/);
+  await page.waitForFunction(() =>
+    /event_type/.test(document.querySelector(".monaco-editor .view-lines")?.textContent ?? ""));
 });
 
 if (errors.length) {
