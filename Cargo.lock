@@ -2880,6 +2880,7 @@ name = "quackpad-core"
 version = "0.1.0"
 dependencies = [
  "duckdb",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

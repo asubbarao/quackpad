@@ -54,6 +54,9 @@ Read README.md first for what the app does.
 - Extension indexing runs each extension in a child process
   (`quackpad --index-extension <name> [repo]`) so a crashing third-party
   extension cannot take the editor down.
+- Linting (`core/src/lint.rs`) must never execute user SQL: local statements
+  are only prepared, Quack statements are wrapped in EXPLAIN, and statements
+  with bind-time side effects are skipped.
 - Cmd+Enter semantics: selection if any, otherwise the whole page; all
   statements run in order, the last result is shown, errors stop the run.
 

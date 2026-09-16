@@ -1,6 +1,7 @@
 pub mod catalog;
 pub mod engine;
 pub mod ext_index;
+pub mod lint;
 pub mod source;
 pub mod split;
 

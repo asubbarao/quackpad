@@ -35,6 +35,13 @@ export interface RunResponse {
   elapsed_ms: number;
 }
 
+export interface Diagnostic {
+  severity: "error" | "warning";
+  message: string;
+  start: number;
+  end: number;
+}
+
 export interface FunctionInfo {
   name: string;
   kind: string;
@@ -94,6 +101,8 @@ export type TextFile = "page" | "startup";
 export interface Backend {
   runSql(sql: string): Promise<RunResponse>;
   setTarget(target: string): Promise<void>;
+  /** null when a newer lint request superseded this one. */
+  lint(generation: number, sql: string): Promise<Diagnostic[] | null>;
   cancel(): Promise<void>;
   catalog(): Promise<Catalog>;
   reconnect(): Promise<RunResponse>;
@@ -109,6 +118,7 @@ export interface Backend {
 const tauriBackend: Backend = {
   runSql: (sql) => invoke("run_sql", { sql }),
   setTarget: (target) => invoke("set_target", { target }),
+  lint: (generation, sql) => invoke("lint_sql", { generation, sql }),
   cancel: () => invoke("cancel"),
   catalog: () => invoke("get_catalog"),
   reconnect: () => invoke("reconnect"),
@@ -126,12 +136,12 @@ const tauriBackend: Backend = {
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
-    __mock?: { runs: string[]; files: Record<string, string>; cancels: number; delayMs: number; target: string };
+    __mock?: { runs: string[]; files: Record<string, string>; cancels: number; delayMs: number; target: string; lints: number };
   }
 }
 
 function mockBackend(): Backend {
-  const state = (window.__mock = { runs: [] as string[], files: { page: "select 42 as answer;\n", startup: "-- startup\n" } as Record<string, string>, cancels: 0, delayMs: 0, target: "remote" });
+  const state = (window.__mock = { runs: [] as string[], files: { page: "select 42 as answer;\n", startup: "-- startup\n" } as Record<string, string>, cancels: 0, delayMs: 0, target: "remote", lints: 0 });
   const fn = (name: string, params: string[], types: string[], ret: string, description: string, extension?: string): FunctionInfo => ({
     name, kind: "scalar", params, param_types: types, return_type: ret, varargs: null, description,
     examples: [], database: "system", schema: "main", extension: extension ?? null,
@@ -181,6 +191,17 @@ function mockBackend(): Backend {
       };
     },
     async setTarget(t) { state.target = t; },
+    async lint(_generation, sql) {
+      state.lints++;
+      const out: Diagnostic[] = [];
+      for (const m of sql.matchAll(/\bnope\w*/g)) {
+        out.push({ severity: "warning", message: `Binder Error: Referenced column "${m[0]}" not found`, start: m.index!, end: m.index! + m[0].length });
+      }
+      for (const m of sql.matchAll(/\bselec\b/g)) {
+        out.push({ severity: "error", message: 'Parser Error: syntax error at or near "selec"', start: m.index!, end: m.index! + 5 });
+      }
+      return out;
+    },
     async cancel() { state.cancels++; },
     async catalog() { return { ...catalog, target: state.target }; },
     async reconnect() { return { target: state.target, statement_count: 0, executed: 0, result: null, error: null, interrupted: false, elapsed_ms: 0 }; },

@@ -3,12 +3,14 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Sender};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use quackpad_core::catalog::{read_catalog, Catalog, FunctionInfo};
 use quackpad_core::engine::{Engine, InterruptHandleRef, RunResponse};
 use quackpad_core::ext_index::{self, ExtIndex, ExtRef};
+use quackpad_core::lint::{lint, Diagnostic, LintCache};
 use quackpad_core::source::{quack_databases, Target};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -54,6 +56,8 @@ enum Job {
     Run(String, usize, Sender<RunResponse>),
     Catalog(Sender<Catalog>),
     SetTarget(String, Sender<Result<(), String>>),
+    /// Lint request tagged with its generation; stale ones are skipped.
+    Lint(u64, String, Sender<Option<Vec<Diagnostic>>>),
 }
 
 fn resolve_target(engine: &Engine, wanted: &str) -> Result<Target, String> {
@@ -69,6 +73,8 @@ fn resolve_target(engine: &Engine, wanted: &str) -> Result<Target, String> {
 struct Session {
     jobs: Sender<Job>,
     interrupt: InterruptHandleRef,
+    /// Newest lint generation the editor asked for.
+    lint_gen: Arc<AtomicU64>,
 }
 
 struct AppState {
@@ -108,11 +114,18 @@ impl AppState {
 fn start_session(state: &AppState) -> Result<RunResponse, String> {
     let mut engine = Engine::open_in_memory().map_err(|e| e.to_string())?;
     let interrupt = InterruptHandleRef(engine.interrupt_handle());
+    let lint_gen = Arc::new(AtomicU64::new(0));
+    let latest_lint = lint_gen.clone();
     let (tx, rx) = channel::<Job>();
     std::thread::Builder::new()
         .name("duckdb-session".into())
         .spawn(move || {
+            let mut lint_cache = LintCache::default();
             for job in rx {
+                // Anything but a lint may change what the catalog contains.
+                if !matches!(job, Job::Lint(..) | Job::Catalog(_)) {
+                    lint_cache.clear();
+                }
                 match job {
                     Job::Startup(sql, wanted, reply) => {
                         engine.set_target(Target::Local);
@@ -142,6 +155,11 @@ fn start_session(state: &AppState) -> Result<RunResponse, String> {
                         let r = resolve_target(&engine, &wanted).map(|t| engine.set_target(t));
                         let _ = reply.send(r);
                     }
+                    Job::Lint(generation, sql, reply) => {
+                        let result = (generation >= latest_lint.load(Ordering::SeqCst))
+                            .then(|| lint(engine.connection(), engine.target(), &sql, &mut lint_cache));
+                        let _ = reply.send(result);
+                    }
                 }
             }
         })
@@ -149,7 +167,7 @@ fn start_session(state: &AppState) -> Result<RunResponse, String> {
 
     // Replacing the old session drops its sender, which ends its thread once
     // any in-flight job finishes.
-    let old = state.session.lock().unwrap().replace(Session { jobs: tx.clone(), interrupt });
+    let old = state.session.lock().unwrap().replace(Session { jobs: tx.clone(), interrupt, lint_gen });
     if let Some(old) = old {
         old.interrupt.interrupt();
     }
@@ -189,6 +207,22 @@ async fn set_target(state: State<'_, AppState>, target: String) -> Result<(), St
     settings["target"] = serde_json::Value::String(target);
     let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     std::fs::write(state.path("settings.json"), text).map_err(|e| e.to_string())
+}
+
+/// Returns None when a newer lint request superseded this one.
+#[tauri::command]
+async fn lint_sql(state: State<'_, AppState>, generation: u64, sql: String) -> Result<Option<Vec<Diagnostic>>, String> {
+    let (jobs, lint_gen) = {
+        let session = state.session.lock().unwrap();
+        let s = session.as_ref().ok_or("no session")?;
+        (s.jobs.clone(), s.lint_gen.clone())
+    };
+    lint_gen.fetch_max(generation, Ordering::SeqCst);
+    let (tx, rx) = channel();
+    jobs.send(Job::Lint(generation, sql, tx)).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|_| "session ended".to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -392,6 +426,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             run_sql,
+            lint_sql,
             set_target,
             cancel,
             get_catalog,

@@ -465,3 +465,4 @@ mod type_rendering {
         assert_eq!(rs.rows[0][1].as_deref(), Some("plain"));
     }
 }
+

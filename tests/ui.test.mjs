@@ -207,6 +207,27 @@ await test("run target shows and switches", async () => {
   await page.waitForFunction(() => document.getElementById("status-target").textContent === "on remote (Quack)");
 });
 
+await test("lint marks problems as you type", async () => {
+  await setText("selec 1;\nselect nope_col from events");
+  await page.waitForSelector(".squiggly-error", { timeout: 4000 });
+  await page.waitForSelector(".squiggly-warning", { timeout: 4000 });
+  const lints = await page.evaluate(() => window.__mock.lints);
+  await page.keyboard.type(" ");
+  await page.waitForTimeout(150);
+  assert.equal(await page.evaluate(() => window.__mock.lints), lints, "lint is debounced");
+  await page.keyboard.press(`${MOD}+A`);
+  await page.keyboard.insertText("select 1");
+  await page.waitForFunction(() => !document.querySelector(".squiggly-error, .squiggly-warning"), null, { timeout: 4000 });
+});
+
+await test("Cmd+Shift+F formats the page", async () => {
+  await setText("select a,b from events where a=1");
+  await page.keyboard.press(`${MOD}+Shift+F`);
+  await page.waitForFunction(() => document.querySelectorAll(".monaco-editor .view-line").length >= 5, null, { timeout: 3000 });
+  const text = await page.$eval(".monaco-editor .view-lines", (e) => e.innerText.replace(/\u00a0/g, " "));
+  assert.match(text, /select\s+a,\s+b\s+from\s+events\s+where\s+a = 1/);
+});
+
 await test("schema sidebar toggles and inserts on double-click", async () => {
   await page.keyboard.press(`${MOD}+B`);
   await page.waitForSelector("#sidebar:not([hidden])");

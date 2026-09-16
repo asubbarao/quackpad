@@ -335,6 +335,16 @@ mod tests {
         let cat = read_catalog(client.connection(), &target);
         assert!(cat.tables.iter().any(|t| t.name == "later"));
 
+        // Lint runs on the server too, without executing anything there.
+        let mut cache = crate::lint::LintCache::default();
+        let sql = "select nope from events;\nselect * from sales.orders o join events e on o.order_id = e.id;\ncreate table lint_only(x int);\nselect x from lint_only";
+        let d = crate::lint::lint(client.connection(), &target, sql, &mut cache);
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert!(d[0].message.contains("nope") && !d[0].message.contains("quack_query"), "{}", d[0].message);
+        assert_eq!(&sql[d[0].start..d[0].end], "nope");
+        let r = client.run("select count(*) from duckdb_tables() where table_name = 'lint_only'", 10);
+        assert_eq!(r.result.unwrap().rows[0][0].as_deref(), Some("0"));
+
         client.set_target(Target::Local);
         let cat = read_catalog(client.connection(), &Target::Local);
         assert!(!cat.tables.iter().any(|t| t.database == "remote"), "attached quack catalog is not read locally");

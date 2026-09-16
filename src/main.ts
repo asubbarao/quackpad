@@ -1,5 +1,6 @@
 import * as monaco from "monaco-editor";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
+import { format as formatSql } from "sql-formatter";
 import { backend, type RunResponse, type TextFile } from "./backend";
 import { CatalogStore, registerCompletion } from "./completion";
 import { ResultGrid } from "./grid";
@@ -153,7 +154,74 @@ function finishRun() {
   running = false;
   document.body.classList.remove("running");
   clearInterval(runTimer);
+  scheduleLint(0);
 }
+
+// ---------- lint ----------
+
+let lintTimer = 0;
+let lintGeneration = 0;
+
+function scheduleLint(delay = 500) {
+  clearTimeout(lintTimer);
+  lintTimer = window.setTimeout(() => void lintPage(), delay);
+}
+
+async function lintPage() {
+  // Runs and lints share the session; lint again once the run finishes.
+  if (running) return;
+  const model = models.page;
+  const generation = ++lintGeneration;
+  const text = model.getValue();
+  let diagnostics;
+  try {
+    diagnostics = await backend.lint(generation, text);
+  } catch (e) {
+    console.warn("lint", e);
+    return;
+  }
+  if (!diagnostics || generation !== lintGeneration || model.getValue() !== text) return;
+  monaco.editor.setModelMarkers(
+    model,
+    "lint",
+    diagnostics.map((d) => {
+      const start = model.getPositionAt(d.start);
+      const end = model.getPositionAt(Math.max(d.end, d.start + 1));
+      return {
+        severity: d.severity === "error" ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
+        message: d.message,
+        source: "DuckDB",
+        startLineNumber: start.lineNumber,
+        startColumn: start.column,
+        endLineNumber: end.lineNumber,
+        endColumn: end.column,
+      };
+    }),
+  );
+}
+
+// ---------- format ----------
+
+function formatText(text: string): string {
+  return formatSql(text, { language: "duckdb", keywordCase: "preserve", tabWidth: 4, linesBetweenQueries: 1 });
+}
+
+function formatEdit(range: monaco.IRange, text: string, suffix: string): monaco.languages.TextEdit[] {
+  try {
+    return [{ range, text: formatText(text) + suffix }];
+  } catch (e) {
+    // The formatter's grammar is narrower than DuckDB's; leave the text alone.
+    setStatus(`Could not format: ${String(e).split("\n")[0]}`, "error");
+    return [];
+  }
+}
+
+monaco.languages.registerDocumentFormattingEditProvider("sql", {
+  provideDocumentFormattingEdits: (model) => formatEdit(model.getFullModelRange(), model.getValue(), "\n"),
+});
+monaco.languages.registerDocumentRangeFormattingEditProvider("sql", {
+  provideDocumentRangeFormattingEdits: (model, range) => formatEdit(range, model.getValueInRange(range), ""),
+});
 
 async function cancel() {
   if (running) await backend.cancel();
@@ -167,6 +235,7 @@ async function refreshCatalog() {
     store.setCatalog(c);
     tree.set(c);
     updateRightStatus();
+    scheduleLint(0);
     if (c.warnings.length) console.warn("catalog warnings", c.warnings);
   } catch (e) {
     console.error("catalog", e);
@@ -225,6 +294,9 @@ async function rebuildIndex(allCommunity: boolean) {
 
 let saveTimer = 0;
 models.page.onDidChangeContent(() => {
+  // Run errors describe text that has since changed; lint takes over.
+  monaco.editor.setModelMarkers(models.page, "run", []);
+  scheduleLint();
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => void backend.saveText("page", models.page.getValue()), 400);
 });
@@ -294,6 +366,16 @@ editor.addAction({ id: "quackpad.startup", label: "Edit startup SQL", keybinding
 editor.addAction({ id: "quackpad.save", label: "Save", keybindings: [KeyMod.CtrlCmd | KeyCode.KeyS], run: () => void (current === "startup" ? saveStartupAndReconnect() : backend.saveText("page", models.page.getValue())) });
 editor.addAction({ id: "quackpad.reconnect", label: "Reconnect (rerun startup SQL)", keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyR], run: () => void reconnect() });
 editor.addAction({ id: "quackpad.refresh", label: "Refresh schema", run: () => void refreshCatalog() });
+editor.addAction({
+  id: "quackpad.format",
+  label: "Format SQL (selection or page)",
+  keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyF],
+  run: (ed) => {
+    const sel = ed.getSelection();
+    const action = sel && !sel.isEmpty() ? "editor.action.formatSelection" : "editor.action.formatDocument";
+    return ed.getAction(action)?.run();
+  },
+});
 editor.addAction({ id: "quackpad.target", label: "Switch where statements run (local / Quack server)", keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyT], run: () => void cycleTarget() });
 statusTarget.addEventListener("click", () => void cycleTarget());
 editor.addAction({ id: "quackpad.index", label: "Index extension functions (core + installed community)", run: () => void rebuildIndex(false) });

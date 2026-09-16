@@ -14,6 +14,14 @@ autocomplete that knows your tables, columns and functions.
 - **Extension functions that are not loaded** are offered too. On first launch
   Quackpad indexes every core extension plus the community extensions you
   already have installed (see "Extension index").
+- **Live linting** from DuckDB's own parser and binder: syntax errors (red) and
+  unknown tables/columns, wrong function arguments or bad casts (yellow) are
+  underlined as you type, with DuckDB's message on hover. Statements are only
+  prepared (or `EXPLAIN`ed on a Quack server), never executed. Objects created
+  earlier on the page don't count as missing. `SET`/`ATTACH`/`LOAD`/`COPY`
+  and other statements with side effects are not checked.
+- **Formatting**: Cmd+Shift+F formats the selection or the whole page
+  (sql-formatter, DuckDB dialect, keyword case preserved).
 - **Results grid**: renders only the rows on screen, range-selects with click/shift-click
   or arrow keys, Cmd+C copies TSV, Enter or double-click opens a cell
   (JSON is pretty-printed). Results are capped at 100,000 rows (configurable).
@@ -26,6 +34,7 @@ autocomplete that knows your tables, columns and functions.
 | --- | --- |
 | Cmd+Enter (also Ctrl+Enter) | Run selection, or the whole page |
 | Cmd+. | Cancel the running query |
+| Cmd+Shift+F | Format selection, or the whole page |
 | Cmd+B | Toggle schema sidebar (double-click inserts a name) |
 | Cmd+, | Edit startup SQL (Cmd+S saves and reconnects, Esc returns) |
 | Cmd+Shift+R | Reconnect (fresh session, reruns startup SQL) |
