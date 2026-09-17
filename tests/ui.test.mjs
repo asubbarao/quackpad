@@ -76,9 +76,28 @@ await test("loads saved page", async () => {
   assert.match(text.replace(/ /g, " "), /select 42 as answer/);
 });
 
-await test("Cmd+Enter with no selection runs the whole page", async () => {
-  await setText("select 1;\nselect 2;\nselect 3");
+await test("Cmd+Enter with no selection runs the statement at the cursor", async () => {
+  await setText("select 1;\n\nselect 2\n  from t;\n\nselect 3");
   await page.keyboard.press(TOP);
+  await runKey();
+  assert.equal(await lastRun(), "select 1");
+  // Inside a multi-line statement.
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown");
+  await runKey();
+  assert.equal(await lastRun(), "select 2\n  from t");
+  // On the blank line after it: snaps back to the previous statement.
+  await page.keyboard.press("ArrowDown");
+  await runKey();
+  assert.equal(await lastRun(), "select 2\n  from t");
+  // At the very end of the last statement.
+  await page.keyboard.press(`${MOD}+End`);
+  await runKey();
+  assert.equal(await lastRun(), "select 3");
+});
+
+await test("Cmd+A then Cmd+Enter runs the whole page", async () => {
+  await setText("select 1;\nselect 2;\nselect 3");
+  await page.keyboard.press(`${MOD}+A`);
   await runKey();
   assert.equal(await lastRun(), "select 1;\nselect 2;\nselect 3");
   const cells = await page.$$eval(".grid-cell:not(.grid-gutter)", (c) => c.map((x) => x.textContent));
@@ -97,7 +116,7 @@ await test("Cmd+Enter with a selection runs only the selection", async () => {
 
 await test("error marks the failing statement and shows the message", async () => {
   await setText("select 1;\nselect boom;\nselect 3");
-  await page.keyboard.press(TOP);
+  await page.keyboard.press(`${MOD}+A`);
   await runKey();
   const msg = await page.textContent(".grid-message");
   assert.match(msg, /Statement 2 of 3 \(line 2\): Catalog Error: boom/);

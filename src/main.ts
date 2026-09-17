@@ -5,7 +5,7 @@ import { backend, type RunResponse, type TextFile } from "./backend";
 import { CatalogStore, registerCompletion } from "./completion";
 import { ResultGrid } from "./grid";
 import { SchemaTree } from "./schema";
-import { mayChangeCatalog, quoteIdent, statementRegionAt, tableRefs, tokenize } from "./sqltext";
+import { mayChangeCatalog, quoteIdent, statementRegionAt, statementToRun, tableRefs, tokenize } from "./sqltext";
 import "./styles.css";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
@@ -95,7 +95,16 @@ async function run() {
   const model = editor.getModel()!;
   const sel = editor.getSelection();
   const useSelection = !!sel && !sel.isEmpty();
-  const range = useSelection ? sel! : model.getFullModelRange();
+  let range: monaco.Range;
+  if (useSelection) {
+    range = sel!;
+  } else {
+    // No selection: the statement under the cursor (snapping back to the
+    // previous one on a blank line). Cmd+A first to run the whole page.
+    const span = statementToRun(model.getValue(), model.getOffsetAt(editor.getPosition()!));
+    if (!span) return;
+    range = monaco.Range.fromPositions(model.getPositionAt(span.start), model.getPositionAt(span.end));
+  }
   const text = model.getValueInRange(range);
   if (!text.trim()) return;
   const base = model.getOffsetAt(range.getStartPosition());
@@ -382,7 +391,7 @@ function hideBanner() {
 
 const { KeyMod, KeyCode } = monaco;
 
-editor.addAction({ id: "quackpad.run", label: "Run (selection or whole page)", keybindings: [KeyMod.CtrlCmd | KeyCode.Enter, KeyMod.WinCtrl | KeyCode.Enter], run: () => void run() });
+editor.addAction({ id: "quackpad.run", label: "Run (selection, or the statement at the cursor)", keybindings: [KeyMod.CtrlCmd | KeyCode.Enter, KeyMod.WinCtrl | KeyCode.Enter], run: () => void run() });
 editor.addAction({ id: "quackpad.cancel", label: "Cancel running query", keybindings: [KeyMod.CtrlCmd | KeyCode.Period], run: () => void cancel() });
 editor.addAction({ id: "quackpad.sidebar", label: "Toggle schema sidebar", keybindings: [KeyMod.CtrlCmd | KeyCode.KeyB], run: () => toggleSidebar() });
 editor.addAction({ id: "quackpad.startup", label: "Edit startup SQL", keybindings: [KeyMod.CtrlCmd | KeyCode.Comma], run: () => switchTo(current === "startup" ? "page" : "startup") });

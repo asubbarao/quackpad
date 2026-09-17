@@ -123,6 +123,23 @@ export function splitStatements(sql: string, tokens = tokenize(sql)): Span[] {
   return out;
 }
 
+/**
+ * The statement to run when nothing is selected: the one containing `offset`
+ * (a cursor at the very end of a statement still counts), otherwise the
+ * nearest one before it (cursor on a blank line or after the `;`), otherwise
+ * the first one after it. Undefined only when the page has no statements.
+ */
+export function statementToRun(sql: string, offset: number, tokens = tokenize(sql)): Span | undefined {
+  const spans = splitStatements(sql, tokens);
+  let before: Span | undefined;
+  for (const s of spans) {
+    if (s.start <= offset && offset <= s.end) return s;
+    if (s.end < offset) before = s;
+    else break;
+  }
+  return before ?? spans[0];
+}
+
 /** Bounds of the region between semicolons that contains `offset`. */
 export function statementRegionAt(sql: string, offset: number, tokens = tokenize(sql)): Span {
   let start = 0;

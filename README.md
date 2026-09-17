@@ -3,9 +3,10 @@
 A small native macOS SQL editor for DuckDB. One page, one keystroke to run,
 autocomplete that knows your tables, columns and functions.
 
-- **Cmd+Enter** runs the selection, or the whole page when nothing is selected.
-  All statements run in order and the last one's rows are shown. An error stops
-  the run and is underlined on the failing statement.
+- **Cmd+Enter** runs the selection, or the statement under the cursor when
+  nothing is selected (on a blank line: the previous one). Cmd+A then Cmd+Enter
+  runs the whole page: all statements in order, the last one's rows shown, an
+  error stops the run and is underlined on the failing statement.
 - **Autocomplete** for tables, views, columns (`alias.` works), databases,
   schemas, types (after `::`), settings (after `SET`) and functions, with
   parameter hints (name + type for every overload, plus kind, description and
@@ -50,7 +51,7 @@ autocomplete that knows your tables, columns and functions.
 
 | Key | Action |
 | --- | --- |
-| Cmd+Enter (also Ctrl+Enter) | Run selection, or the whole page |
+| Cmd+Enter (also Ctrl+Enter) | Run selection, or the statement at the cursor (Cmd+A first for the whole page) |
 | Cmd+. | Cancel the running query |
 | Cmd+Shift+F | Format selection, or the whole page |
 | Cmd+B | Toggle schema sidebar (double-click inserts a name) |

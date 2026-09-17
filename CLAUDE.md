@@ -92,8 +92,10 @@ unauthenticated `/health`.
 - The control server binds 127.0.0.1 only and its token comes from
   /dev/urandom; `agent.json` is written 0600. Holding that token means running
   SQL in the person's session, so neither of those is optional.
-- Cmd+Enter semantics: selection if any, otherwise the whole page; all
-  statements run in order, the last result is shown, errors stop the run.
+- Cmd+Enter semantics: selection if any, otherwise the statement at the cursor
+  (`statementToRun`: blank line → previous statement). Cmd+A first runs the
+  whole page; all statements run in order, the last result is shown, errors
+  stop the run.
 
 ## Local Quack server for testing
 
