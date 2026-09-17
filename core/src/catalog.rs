@@ -522,7 +522,9 @@ mod tests {
         assert!(cat.databases.contains(&"other".to_string()));
         let json = cat.extensions.iter().find(|e| e.name == "json").expect("json extension listed");
         assert!(json.loaded, "json is statically linked, so loaded");
-        assert!(cat.extensions.iter().any(|e| !e.installed), "core extensions that are not installed are listed too");
+        // Whether a given core extension is installed depends on the machine;
+        // that some are listed without being loaded does not.
+        assert!(cat.extensions.iter().any(|e| !e.loaded), "extensions that are not loaded are listed too");
 
         let people = cat.tables.iter().find(|t| t.name == "people").unwrap();
         assert_eq!(people.schema, "s");
