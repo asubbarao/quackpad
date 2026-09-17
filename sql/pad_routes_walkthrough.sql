@@ -29,7 +29,6 @@ SELECT body(post('/pad/save', {'console_id':'human:alok',
                   '--# count the tables in dev and put it in BLOCK 2',
                   '--# ✅ claude:1a10230a · v2 · 17 tables, see BLOCK 2' || chr(10) || '-- ── BLOCK 2 ──' || chr(10) || 'SELECT count(*) FROM dev.information_schema.tables;'),
   'reason':'ack','saved_by':'claude:1a10230a'})) AS v2;
-SELECT body(post('/pad/message', {'console_id':'human:alok','kind':'ack','from_who':'claude:1a10230a','body':'count the tables in dev and put it in BLOCK 2','line_no':3,'version':1,'ack_note':'17 tables, see BLOCK 2'})) AS ack;
 
 -- 4b. a handoff (Ctrl+X) and its tick through /pad/ack
 SELECT body(post('/pad/message', {'console_id':'claude:1a10230a','kind':'handoff','from_who':'human:alok','to_who':'claude:1a10230a','body':'SELECT 1 -- look at this','version':2})) AS handoff;
@@ -60,8 +59,9 @@ SELECT * FROM (VALUES
      (SELECT bool_and(ticked) AND count(*) = 1 FROM pad.instructions WHERE console_id = 'human:alok')),
   ('no open work left anywhere',
      (SELECT count(*) = 0 FROM pad.open_work)),
-  ('the ack and the handoff tick are recorded',
-     (SELECT count(*) = 2 FROM pad.messages WHERE acked_by = 'claude:1a10230a')),
+  ('the --# ack is a version (reason=ack, saved_by the agent); the handoff tick is on its row',
+     (SELECT count(*) = 1 FROM pad.history WHERE console_id = 'human:alok' AND reason = 'ack' AND saved_by = 'claude:1a10230a')
+     AND (SELECT count(*) = 1 FROM pad.messages WHERE kind = 'handoff' AND acked_by = 'claude:1a10230a')),
   ('failures view shows the broken run',
      (SELECT count(*) = 1 AND bool_and(error LIKE 'Catalog Error%') FROM pad.failures WHERE console_id = 'human:alok')),
   ('last run on the human console was the agent''s, and ok',

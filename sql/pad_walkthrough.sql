@@ -26,7 +26,9 @@ INSERT INTO pad.runs VALUES
 (uuidv7()::VARCHAR, 'human:alok', 1, 0, 'SELECT * FROM nope', 'local', 'human:alok', now() + INTERVAL 1 SECOND, 1, NULL, NULL,
  'Catalog Error: Table with name nope does not exist!');
 
--- 4. the agent picks up the open --#, does the work, ticks it (page rewrite + record)
+-- 4. the agent picks up the open --#, does the work, ticks it: one transaction, one snapshot
+BEGIN;
+CALL ducklake_set_commit_message('pad', 'claude:1a10230a', 'ack: count the tables in dev');
 INSERT INTO pad.runs VALUES
 (uuidv7()::VARCHAR, 'human:alok', 1, 0, 'SELECT count(*) FROM dev.information_schema.tables', 'passthrough:dev',
  'claude:1a10230a', now() + INTERVAL 2 SECOND, 12, 1, ['count_star()'], NULL);
@@ -38,10 +40,7 @@ SELECT 'human:alok', max(version) + 1,
                '-- ── BLOCK 2 ──' || chr(10) || 'SELECT count(*) FROM dev.information_schema.tables;'),
        'ack', 'claude:1a10230a', now() + INTERVAL 3 SECOND
 FROM pad.versions WHERE console_id = 'human:alok';
-INSERT INTO pad.messages VALUES
-(uuidv7()::VARCHAR, 'human:alok', 'ack', 'claude:1a10230a', NULL,
- 'count the tables in dev and put it in BLOCK 2', 3, 1, now() + INTERVAL 3 SECOND,
- 'claude:1a10230a', now() + INTERVAL 3 SECOND, '17 tables, see BLOCK 2');
+COMMIT;
 
 -- 5. Ctrl+S: keep the good one, then edit its note, then keep another and forget it
 INSERT INTO pad.good_queries
@@ -74,8 +73,10 @@ SELECT * FROM (VALUES
      (SELECT bool_and(ticked) AND count(*) = 1 FROM pad.instructions WHERE console_id = 'human:alok')),
   ('no open work left on the human console',
      (SELECT count(*) = 0 FROM pad.open_work WHERE console_id = 'human:alok')),
-  ('the ack is recorded in messages',
-     (SELECT count(*) = 1 FROM pad.messages WHERE kind = 'ack' AND acked_by = 'claude:1a10230a')),
+  ('the ack is recorded: version reason=ack, saved_by the agent',
+     (SELECT count(*) = 1 FROM pad.history WHERE console_id = 'human:alok' AND reason = 'ack' AND saved_by = 'claude:1a10230a')),
+  ('the ack transaction is one snapshot with an author and a message',
+     (SELECT count(*) = 1 FROM ducklake_snapshots('pad') WHERE author = 'claude:1a10230a' AND commit_message LIKE 'ack:%')),
   ('failures view shows the broken run',
      (SELECT count(*) = 1 AND bool_and(error LIKE 'Catalog Error%') FROM pad.failures WHERE console_id = 'human:alok')),
   ('last run on the human console was the agent''s, and ok',

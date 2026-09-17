@@ -13,6 +13,15 @@
 INSTALL ducklake; LOAD ducklake;
 ATTACH IF NOT EXISTS 'ducklake:~/.duck/pad.ducklake' AS pad (DATA_PATH '~/.duck/pad_data/');
 
+-- Snapshots: DuckLake makes one per transaction, so the whole replay is ONE
+-- transaction with an author and a message — one snapshot, not one per
+-- statement. Every writer below does the same: one logical pad operation =
+-- one transaction = one snapshot. Small writes are inlined into the catalog
+-- (ducklake_default_data_inlining_row_limit); pad_maintain.sql flushes,
+-- merges and expires on a schedule.
+BEGIN;
+CALL ducklake_set_commit_message('pad', 'system', 'pad.sql replay');
+
 -- ── tables ───────────────────────────────────────────────────────────────────
 -- DuckLake: no PRIMARY KEY / DEFAULT, so keys are uuidv7() and timestamps are
 -- written explicitly by every writer. Ids are VARCHAR so they can carry a
@@ -57,7 +66,7 @@ CREATE TABLE IF NOT EXISTS pad.runs (
 CREATE TABLE IF NOT EXISTS pad.messages (
     message_id  VARCHAR,     -- uuidv7()
     console_id  VARCHAR,     -- the console the message is about
-    kind        VARCHAR,     -- 'instruction' (a --# line) | 'handoff' (Ctrl+X) | 'reply' | 'ack'
+    kind        VARCHAR,     -- 'handoff' (Ctrl+X) | 'reply' | 'instruction' (a --# sent explicitly, not the page's own)
     from_who    VARCHAR,     -- console_id
     to_who      VARCHAR,     -- console_id, or NULL = whoever is listening on console_id
     body        VARCHAR,     -- the --# text, the selection, the reply
@@ -224,6 +233,8 @@ FROM quackapi_routes();
 ) AS s(name, extensions, starter, agent_prompt, added_by, added_at)
 WHERE name NOT IN (SELECT name FROM pad.themes);
 
+COMMIT;
+
 -- ── writer contract ──────────────────────────────────────────────────────────
 -- These are the complete statements the app and every agent send. Copy them
 -- whole; substitute the quoted values; never wrap them in a macro.
@@ -246,12 +257,17 @@ WHERE name NOT IN (SELECT name FROM pad.themes);
 --   INSERT INTO pad.runs VALUES
 --   (uuidv7()::VARCHAR, 'claude:SESSION', 3, 0, 'SELECT …', 'local', 'claude:SESSION', now(), 42, 17, ['a','b'], NULL);
 --
--- tick a --# (two writes: the page rewrite, and the record):
---   1. new pad.versions row with the line rewritten to
---      '--# ✅ claude:SESSION · v4 · <ack note>'   (reason = 'ack')
---   2. INSERT INTO pad.messages VALUES
---      (uuidv7()::VARCHAR, 'human:alok', 'ack', 'claude:SESSION', NULL, '<the --# text>', 12, 3, now(),
---       'claude:SESSION', now(), '<ack note>');
+-- tick a --#: ONE write. The page is the record: the line becomes
+--   '--# ✅ claude:SESSION · v4 · <ack note>'
+-- saved as a new pad.versions row with reason = 'ack' and saved_by = the agent;
+-- pad.instructions shows it ticked, pad.history shows who and when.
+-- A handoff (Ctrl+X) is a pad.messages row; ticking it is one UPDATE of
+-- acked_by / acked_at / ack_note.
+--
+-- From a duck that talks SQL (not routes), wrap a logical operation in
+--   BEGIN; CALL ducklake_set_commit_message('pad', 'claude:SESSION', 'ack line 12'); …; COMMIT;
+-- so the snapshot log reads as an audit log. A route call is one statement,
+-- so it is one snapshot already.
 --
 -- keep a good query:
 --   INSERT INTO pad.good_queries VALUES

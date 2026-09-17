@@ -80,16 +80,14 @@ SELECT uuidv7()::VARCHAR, $console_id::VARCHAR, $version::BIGINT, $stmt_index::I
        $sql::VARCHAR, $target::VARCHAR, $ran_by::VARCHAR, now(),
        $ms::BIGINT, $row_count::BIGINT, $columns::VARCHAR::JSON::VARCHAR[], $error::VARCHAR;
 
--- a message about a console: instruction | handoff | reply | ack
+-- a message about a console: handoff (Ctrl+X) | reply | instruction. A --# tick is
+-- not a message: it is a /pad/save with reason 'ack' and the line rewritten to ✅.
 CREATE OR REPLACE ROUTE pad_message POST '/pad/message' STATUS 201
-  PARAM to_who VARCHAR DEFAULT NULL PARAM line_no INTEGER DEFAULT NULL PARAM version BIGINT DEFAULT NULL PARAM ack_note VARCHAR DEFAULT NULL
+  PARAM to_who VARCHAR DEFAULT NULL PARAM line_no INTEGER DEFAULT NULL PARAM version BIGINT DEFAULT NULL
   AS
 INSERT INTO pad.messages
 SELECT uuidv7()::VARCHAR, $console_id::VARCHAR, $kind::VARCHAR, $from_who::VARCHAR, $to_who::VARCHAR,
-       $body::VARCHAR, $line_no::INTEGER, $version::BIGINT, now(),
-       CASE WHEN $kind::VARCHAR = 'ack' THEN $from_who::VARCHAR END,
-       CASE WHEN $kind::VARCHAR = 'ack' THEN now() END,
-       $ack_note::VARCHAR;
+       $body::VARCHAR, $line_no::INTEGER, $version::BIGINT, now(), NULL, NULL, NULL;
 
 -- tick an existing message (a handoff or an instruction row) as done
 CREATE OR REPLACE ROUTE pad_ack POST '/pad/ack'
