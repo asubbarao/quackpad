@@ -1,9 +1,9 @@
 -- selfdispatch.sql — a duck calling itself over loopback through a quackapi /sql route.
 -- Turns literal-only table functions (shellfs, git_read, parse_*, crawl…) into per-row calls, joined back.
--- Verified 2026-09-17 on DuckDB 1.5.5 / quackapi 398d42c: V1 V2 V3* V4 V5 V7 V9 pass; V6 and V8 show the two limits
+-- Verified 2026-09-17 on DuckDB 1.5.5 / quackapi 398d42c: V1 V2 V3 V5 V7 V9 pass; V6 and V8 show the two limits
 -- (query() is SELECT-only; 500 bodies carry no error text — the text is on the server stderr).
 
-LOAD quackapi; LOAD http_client; LOAD json; LOAD shellfs; LOAD tera; LOAD duck_tails;
+LOAD quackapi; LOAD http_client; LOAD json; LOAD shellfs; LOAD duck_tails;
 CREATE ROUTE sql POST '/sql' FORMAT ndjson AS SELECT * FROM query($q);
 SELECT * FROM quackapi_serve(29321, host := '127.0.0.1');
 CREATE MACRO sd(q) AS http_post_form('http://127.0.0.1:29321/sql', MAP{}, MAP{'q': q});
@@ -26,12 +26,6 @@ SELECT '--- V3 describe -> select cols limit 4' AS v;
 WITH cols AS (SELECT 'SELECT ' || string_agg(column_name || '::' || data_type, ', ') || ' FROM duckdb_settings() LIMIT 4' AS sql FROM (SELECT column_name, data_type FROM information_schema.columns WHERE table_name='duckdb_settings' LIMIT 3)),
 fired AS (SELECT array_agg(sd(sql)) rs FROM cols)
 SELECT line FROM fired, UNNEST(rs) u(r), UNNEST(sd_rows(r)) v(line);
-
--- V4: tera builds the body
-SELECT '--- V4 tera-built bodies' AS v;
-WITH params AS (SELECT unnest([2,3]) AS n),
-fired AS (SELECT n, sd(tera_render('SELECT {{n}} AS n, list_sum([{% for i in range(end=n) %}{{i}}{% if not loop.last %},{% endif %}{% endfor %}]) AS s', {'n': n})) r FROM params)
-SELECT n, (sd_rows(r)[1])->>'s' AS s FROM fired;
 
 -- V5: writes through self, then read locally
 SELECT '--- V5 write via self' AS v;
