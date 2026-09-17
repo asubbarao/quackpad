@@ -8,10 +8,13 @@
   <body>
     <div id="app">
       <aside id="sidebar" hidden>
+        <input id="file-filter" type="search" placeholder="Filter files (Cmd+O opens a folder)" spellcheck="false" />
+        <div id="file-list"></div>
         <input id="schema-filter" type="search" placeholder="Filter tables and columns" spellcheck="false" />
         <div id="schema-tree" tabindex="0"></div>
       </aside>
       <main>
+        <div id="tabs" hidden></div>
         <div id="banner" hidden></div>
         <div id="editor"></div>
         <div id="splitter" role="separator" aria-orientation="horizontal"></div>

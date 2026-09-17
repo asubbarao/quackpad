@@ -127,8 +127,21 @@ export interface AppInfo {
 
 export type TextFile = "page" | "startup";
 
+/** One .sql file in the open folder. */
+export interface FileEntry {
+  /** Absolute path: the key for tabs, runs and every pad row. */
+  path: string;
+  /** Tab label. */
+  name: string;
+  /** Path relative to the folder, for the tree. */
+  rel: string;
+  size: number;
+}
+
 export interface Backend {
-  runSql(sql: string): Promise<RunResponse>;
+  /** `path` and the line range are recorded with the run, so a failure points
+   *  at a file and a line rather than at "the page". */
+  runSql(sql: string, where?: { path?: string; lineFrom?: number; lineTo?: number }): Promise<RunResponse>;
   setTarget(target: string): Promise<void>;
   /** null when a newer lint request superseded this one. */
   lint(generation: number, sql: string): Promise<Diagnostic[] | null>;
@@ -141,6 +154,15 @@ export interface Backend {
   padStatus(): Promise<string | null>;
   loadText(name: TextFile): Promise<string>;
   saveText(name: TextFile, text: string): Promise<void>;
+  /** Point the pad at a folder; answers every .sql file in it. */
+  openFolder(path: string): Promise<FileEntry[]>;
+  currentFolder(): Promise<string | null>;
+  readFile(path: string): Promise<string>;
+  writeFile(path: string, text: string): Promise<void>;
+  tabOpened(path: string, folder: string): Promise<void>;
+  tabClosed(path: string): Promise<void>;
+  tabCursor(path: string, line: number, col: number): Promise<void>;
+  keepQuery(path: string | null, sql: string, note: string): Promise<void>;
   appInfo(): Promise<AppInfo>;
   extIndex(): Promise<ExtIndex | null>;
   rebuildExtIndex(allCommunity: boolean): Promise<void>;
@@ -148,7 +170,8 @@ export interface Backend {
 }
 
 const tauriBackend: Backend = {
-  runSql: (sql) => invoke("run_sql", { sql }),
+  runSql: (sql, where) =>
+    invoke("run_sql", { sql, path: where?.path ?? null, lineFrom: where?.lineFrom ?? null, lineTo: where?.lineTo ?? null }),
   setTarget: (target) => invoke("set_target", { target }),
   lint: (generation, sql) => invoke("lint_sql", { generation, sql }),
   cancel: () => invoke("cancel"),
@@ -159,6 +182,14 @@ const tauriBackend: Backend = {
   padStatus: () => invoke("pad_status"),
   loadText: (name) => invoke("load_text", { name }),
   saveText: (name, text) => invoke("save_text", { name, text }),
+  openFolder: (path) => invoke("open_folder", { path }),
+  currentFolder: () => invoke("current_folder"),
+  readFile: (path) => invoke("read_file", { path }),
+  writeFile: (path, text) => invoke("write_file", { path, text }),
+  tabOpened: (path, folder) => invoke("tab_opened", { path, folder }),
+  tabClosed: (path) => invoke("tab_closed", { path }),
+  tabCursor: (path, line, col) => invoke("tab_cursor", { path, line, col }),
+  keepQuery: (path, sql, note) => invoke("keep_query", { path, sql, note }),
   appInfo: () => invoke("app_info"),
   extIndex: () => invoke("get_ext_index"),
   rebuildExtIndex: (allCommunity) => invoke("rebuild_ext_index", { allCommunity }),
@@ -170,12 +201,18 @@ const tauriBackend: Backend = {
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
-    __mock?: { runs: string[]; files: Record<string, string>; cancels: number; delayMs: number; target: string; lints: number };
+    __mock?: {
+      runs: string[]; files: Record<string, string>; cancels: number; delayMs: number; target: string; lints: number;
+      folder: string | null; tabs: string[]; writes: string[]; kept: { sql: string; note: string }[];
+      lastWhere: { path?: string; lineFrom?: number; lineTo?: number } | null;
+    };
   }
 }
 
 function mockBackend(): Backend {
-  const state = (window.__mock = { runs: [] as string[], files: { page: "select 42 as answer;\n", startup: "-- startup\n" } as Record<string, string>, cancels: 0, delayMs: 0, target: "remote", lints: 0 });
+  const state = (window.__mock = { runs: [] as string[], files: { page: "select 42 as answer;\n", startup: "-- startup\n" } as Record<string, string>, cancels: 0, delayMs: 0, target: "remote", lints: 0,
+    folder: null as string | null, tabs: [] as string[], writes: [] as string[], kept: [] as { sql: string; note: string }[],
+    lastWhere: null as { path?: string; lineFrom?: number; lineTo?: number } | null });
   const fn = (name: string, params: string[], types: string[], ret: string, description: string, extension?: string): FunctionInfo => ({
     name, kind: "scalar", params, param_types: types, return_type: ret, varargs: null, description,
     examples: [], database: "system", schema: "main", extension: extension ?? null,
@@ -218,8 +255,9 @@ function mockBackend(): Backend {
   };
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   return {
-    async runSql(sql) {
+    async runSql(sql, where) {
       state.runs.push(sql);
+      state.lastWhere = where ?? null;
       if (state.delayMs) await sleep(state.delayMs);
       const spans = splitStatements(sql);
       const bad = spans.findIndex((s) => sql.slice(s.start, s.end).includes("boom"));
@@ -271,6 +309,21 @@ function mockBackend(): Backend {
     async startupReport() { return { target: state.target, statement_count: 0, executed: 0, result: null, error: null, interrupted: false, elapsed_ms: 0 }; },
     async loadText(name) { return state.files[name] ?? ""; },
     async saveText(name, text) { state.files[name] = text; },
+    async openFolder(path) {
+      state.folder = path;
+      return [
+        { path: `${path}/hostfs-read.sql`, name: "hostfs-read.sql", rel: "hostfs-read.sql", size: 1661 },
+        { path: `${path}/hostfs-csv.sql`, name: "hostfs-csv.sql", rel: "hostfs-csv.sql", size: 380 },
+        { path: `${path}/sub/bundle.sql`, name: "bundle.sql", rel: "sub/bundle.sql", size: 71 },
+      ];
+    },
+    async currentFolder() { return state.folder; },
+    async readFile(path) { return state.files[path] ?? `-- ${path}\nselect 1;\n`; },
+    async writeFile(path, text) { state.files[path] = text; state.writes.push(path); },
+    async tabOpened(path) { state.tabs.push(path); },
+    async tabClosed(path) { state.tabs = state.tabs.filter((t) => t !== path); },
+    async tabCursor() {},
+    async keepQuery(_path, sql, note) { state.kept.push({ sql, note }); },
     async appInfo() { return { config_dir: "(mock)", duckdb_version: "mock" }; },
     async extIndex() {
       return { duckdb_version: "mock", extensions: ["h3", "spatial", "pdf"], failures: [], functions: [

@@ -131,38 +131,64 @@ batch of rows, which can take several seconds.
 Quackpad bundles **DuckDB 1.5.5** (with JSON and Parquet built in), so a Quack
 server should be on 1.5.x as well.
 
-## Driving it from an agent: the pad
+## Opening a folder
 
-When Quackpad starts, its own DuckDB session loads `quackapi`, attaches the pad
-catalog (`~/.duck/pad.ducklake`, a DuckLake), creates the routes in
-`sql/pad_routes.sql`, and serves them on `http://127.0.0.1:9449`. There is no
-other server: the pad is this session. The status bar shows `pad :9449`.
+Cmd+O and type a path. Every `.sql` file under it — recursing, skipping `.git`,
+`node_modules`, `.venv`, `target`, `dist` and the other places nobody keeps
+their SQL — appears in the sidebar; click one and it opens in its own tab.
 
-Everything the person does lands as rows: each page save is a `pad.versions`
-row, each Cmd+Enter a `pad.runs` row (with the error, if it failed). An agent
-reads and writes those through the routes; when it saves a new version of the
-page, the open editor shows it within a second.
+From there it is an editor. Edit the file, comment out the parts that should go,
+Cmd+S to write it (write-then-rename, so a crash never leaves a truncated file).
+The file on disk is the only copy: nothing here mirrors it, versions it, or
+holds a comment about it somewhere else.
 
-```bash
-curl -s localhost:9449/pad/consoles                      # open consoles
-curl -s localhost:9449/pad/page/human:$USER              # the page as it is now
-curl -s localhost:9449/pad/work/human:$USER              # --# lines not yet ticked
-curl -s localhost:9449/pad/failures/human:$USER          # runs that failed
-curl -s -X POST localhost:9449/sql -H 'content-type: application/json' \
-     -d '{"q":"SELECT sql, error FROM pad.runs ORDER BY started_at DESC LIMIT 5"}'
-curl -s -X POST localhost:9449/pad/save -H 'content-type: application/json' \
-     -d '{"console_id":"human:'$USER'","page":"select 1;","reason":"agent","saved_by":"claude:<session>"}'
+| key | |
+| --- | --- |
+| Cmd+O / Cmd+Shift+O | open a folder / reread it |
+| Cmd+S / Cmd+Opt+S | save this file / save every changed file |
+| Cmd+W | close the tab (asks first if it has unsaved edits) |
+| Cmd+Opt+← → | previous / next tab |
+| Cmd+Enter | run the selection, or the statement at the cursor |
+| Cmd+Shift+S | keep this statement, with a note |
+
+The first tab is **Scratch** — the app's own page, always there, never a file,
+autosaved as you type.
+
+## What the pad keeps
+
+Quackpad's session attaches a DuckLake catalog at `~/.duck/pad.ducklake` and
+runs `sql/pad.sql`. It holds only what a file cannot:
+
+- `pad.files` — a view over the open folder. Opening a folder is one statement
+  (`CREATE OR REPLACE VIEW pad.files AS SELECT … FROM read_text('<folder>/**/*.sql')`),
+  and `read_text` globs at query time, so a file written into the folder by
+  anyone is there on the next `SELECT`, with nothing re-run.
+- `pad.tabs` — which files are open, in what order, cursor where. A tab whose
+  file has been deleted shows up as `missing`, not silently dropped.
+- `pad.runs` — every Cmd+Enter, **with the file and the line range it came
+  from**, so a failure points at `hostfs-csv.sql:6` and not at "the page".
+  `pad.file_runs` rolls that up per file: how many statements have run out of
+  it, how many failed, and the last error.
+- `pad.good_queries` — Cmd+Shift+S, with the run that proved it.
+
+```sql
+FROM pad.failures;        -- what broke, which file, which lines
+FROM pad.file_runs;       -- how much of this folder has anyone actually run
+FROM pad.good;            -- what was worth keeping
 ```
 
-`/sql` answers one SELECT as NDJSON (also the target for self-dispatch, see
-`sql/selfdispatch.sql`). Writes are the `/pad/*` POST routes; each is one
-prepared statement. The full list, with parameters, is `sql/pad_routes.sql`;
-`GET /openapi.json` and `/docs` describe them too.
+## Agents
 
-Set `"pad_port": 0` in `settings.json` to turn the pad off, or another port to
-move it. The session's memory limit while the pad serves is
-`"pad_memory_limit"` (default `"16GB"`). If `quackapi` or `ducklake` is not installed, the editor still opens
-and the banner says why the pad did not start.
+`sql/pad_mcp.sql` publishes the read side over **duckdb_mcp** — `pad_files`,
+`pad_read` (line-numbered), `pad_grep` (regex → path, line, text),
+`pad_open_tabs`, `pad_failures`, `pad_file_runs`, `pad_good`, and `pad_query`
+for anything else. Any agent that speaks MCP gets the folder you have open; this
+is not a Claude-specific door, and there is no private HTTP API any more.
+
+There are no write tools. An agent that wants a file changed changes the file —
+it has a filesystem — and `pad.files` shows it on the next call.
+
+*Not yet verified against a live `duckdb_mcp`; the file says what to check.*
 
 ## Build (macOS)
 
