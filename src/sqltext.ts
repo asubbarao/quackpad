@@ -264,6 +264,8 @@ export interface CursorContext {
   keyword: string;
   /** Cursor follows `::`. */
   afterCast: boolean;
+  /** Lowercased text of the code token before the word being typed. */
+  prevToken: string;
 }
 
 const KEYWORD_CONTEXTS = new Set(
@@ -288,6 +290,7 @@ export function cursorContext(tokens: Token[], offset: number): CursorContext {
     idx -= 2;
   }
   const afterCast = isPunct(code[idx], "::");
+  const prevToken = code[idx] ? code[idx].text.toLowerCase() : "";
   let keyword = "";
   for (let k = idx; k >= 0; k--) {
     const w = kw(code[k]);
@@ -296,7 +299,7 @@ export function cursorContext(tokens: Token[], offset: number): CursorContext {
       break;
     }
   }
-  return { qualifier, prefix, keyword, afterCast };
+  return { qualifier, prefix, keyword, afterCast, prevToken };
 }
 
 const CATALOG_VERBS = new Set([

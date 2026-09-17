@@ -4,17 +4,17 @@ Read README.md first for what the app does.
 
 ## State at handoff
 
-- `core/` (Rust): 20 tests pass on Linux, including `quack_target_runs_on_the_server`,
-  which starts a real Quack server in-process. That test skips itself if the
-  `quack` extension is not installed.
-- `src/` (frontend): `npm run build` and 15 browser tests (`npm run test:ui`,
+- `core/` (Rust): all 41 tests pass on Linux (with json/parquet), including `quack_target_runs_on_the_server`
+  (starts a real Quack server in-process) and the Postgres/MySQL tests (need
+  servers, see below). Each skips itself if its extension is not installed.
+- `src/` (frontend): `npm run build` and 23 browser tests (`npm run test:ui`,
   mock backend) pass.
-- `src-tauri/src/main.rs` has **never been compiled**. Expect to fix compile
-  errors there first. Keep the design; fix the code.
-- `core/Cargo.toml` enables `json` and `parquet` on the `duckdb` crate. The
-  core tests passed with plain `bundled`; the json/parquet build was not
-  finished before handoff. `catalog_has_tables_columns_functions` asserts
-  `json_extract` exists, so it checks that the feature actually took effect.
+- `src-tauri/src/main.rs` passes `cargo check` on Linux; the app has been built
+  and used on macOS.
+- `core/Cargo.toml` enables `json` and `parquet` on the `duckdb` crate, and
+  `chrono-tz` on `arrow` (without it, `SELECT *` on a TIMESTAMPTZ column fails
+  with "Invalid timezone"). `catalog_has_tables_columns_functions` asserts
+  `json_extract` exists, so it checks that the json feature took effect.
 
 ## Tasks, in order
 
@@ -69,10 +69,14 @@ unauthenticated `/health`.
 
 ## Design constraints (do not undo)
 
-- Statements to a Quack server go through `quack_query_by_name`, never through
-  the ATTACH-ed catalog: in DuckDB 1.5.5 scans through a Quack ATTACH drop the
-  schema name and allow only one remote scan per query. See
-  `core/src/source.rs`.
+- Two modes per attached remote (`core/src/source.rs`): catalog mode runs locally;
+  PASSTHROUGH sends the statement as-is through `quack_query_by_name`,
+  `postgres_query`/`postgres_execute` or `mysql_query`/`mysql_execute`. Quack
+  defaults to PASSTHROUGH because 1.5.5 scans through a Quack ATTACH drop the
+  schema name and allow only one remote scan per query.
+- Remote tests need servers: `QUACKPAD_PG` (libpq string) and `QUACKPAD_MYSQL`
+  (mysql_scanner string) enable the Postgres/MySQL tests; the Quack test starts
+  its own server. Each skips when its extension isn't installed.
 - Catalog SQL returns only VARCHAR columns and must not depend on the json
   extension (lists are packed with chr(30)/chr(31)).
 - Extension indexing runs each extension in a child process

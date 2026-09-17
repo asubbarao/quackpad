@@ -50,7 +50,9 @@ const TOP = MAC ? "Meta+ArrowUp" : "Control+Home";
 const SUGGEST = "Control+Space";
 const lastRun = () => page.evaluate(() => window.__mock.runs.at(-1));
 async function setText(text) {
-  await page.click(".monaco-editor .view-lines");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.click(".monaco-editor .view-lines", { position: { x: 4, y: 4 } });
   await page.keyboard.press(`${MOD}+A`);
   await page.keyboard.press("Delete");
   await page.keyboard.insertText(text);
@@ -198,13 +200,71 @@ await test("startup SQL editor toggles with Cmd+, and Esc", async () => {
 });
 
 await test("run target shows and switches", async () => {
-  assert.equal(await page.textContent("#status-target"), "on remote (Quack)");
+  assert.equal(await page.textContent("#status-target"), "remote · PASSTHROUGH (Quack)");
   await page.click("#status-target");
-  await page.waitForFunction(() => document.getElementById("status-target").textContent === "local");
+  await page.waitForFunction(() => document.getElementById("status-target").textContent === "local · CATALOG");
   assert.equal(await page.evaluate(() => window.__mock.target), "local");
   await page.click(".monaco-editor .view-lines");
   await page.keyboard.press(`${MOD}+Shift+T`);
-  await page.waitForFunction(() => document.getElementById("status-target").textContent === "on remote (Quack)");
+  await page.waitForFunction(() => document.getElementById("status-target").textContent === "remote · PASSTHROUGH (Quack)");
+});
+
+async function suggestAt(text, { wait = 800 } = {}) {
+  await page.keyboard.press("Escape");
+  await setText(text);
+  await page.waitForTimeout(wait); // lets the stats prefetch finish
+  await page.keyboard.press(`${MOD}+Space`);
+  const items = await suggestions();
+  return items.map((i) => i.split(",")[0].trim());
+}
+
+await test("WHERE ranks time and categorical columns first", async () => {
+  const items = await suggestAt("select * from events where ");
+  const pos = (n) => items.findIndex((i) => i.startsWith(n));
+  assert.ok(pos("created_at") >= 0 && pos("event_type") >= 0, items.join("|"));
+  assert.ok(pos("created_at") < pos("payload") && pos("event_type") < pos("payload"), items.slice(0, 8).join("|"));
+  assert.ok(pos("event_type") < pos("event_id"), items.slice(0, 8).join("|"));
+});
+
+await test("GROUP BY ranks low-cardinality columns first", async () => {
+  const items = await suggestAt("select count(*) from events group by ");
+  assert.ok(items[0].startsWith("event_type"), items.slice(0, 6).join("|"));
+});
+
+await test("JOIN suggests related tables with the ON clause", async () => {
+  const items = await suggestAt("select * from events e join cus");
+  assert.ok(items[0].startsWith("customers c on c.id = e.customer_id"), items.slice(0, 6).join("|"));
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(200);
+  const line = await page.$eval(".monaco-editor .view-lines", (e) => e.textContent.replace(/\u00a0/g, " "));
+  assert.match(line, /join customers c on c\.id = e\.customer_id/);
+});
+
+await test("ON suggests whole join conditions", async () => {
+  const items = await suggestAt("select * from events e join customers c on ");
+  assert.equal(items[0], "c.id = e.customer_id", items.slice(0, 4).join("|"));
+});
+
+await test("SELECT offers COLUMNS(*) and star expressions", async () => {
+  const items = await suggestAt("select col", { wait: 0 });
+  assert.ok(items[0].startsWith("columns(*)"), items.slice(0, 5).join("|"));
+  await page.keyboard.press("Enter");
+  const line = await page.$eval(".monaco-editor .view-lines", (e) => e.textContent.replace(/\u00a0/g, " "));
+  assert.match(line, /select columns\(\*\)/);
+  const upper = await suggestAt("SELECT ", { wait: 0 });
+  assert.ok(upper.some((i) => i.startsWith("COLUMNS(*)")), upper.slice(0, 5).join("|"));
+  assert.ok(upper.some((i) => i.startsWith("* EXCLUDE")), upper.slice(0, 9).join("|"));
+});
+
+await test("column usage history changes the ranking", async () => {
+  const before = await suggestAt("select * from events where ");
+  const rank = (items) => items.findIndex((i) => i.startsWith("payload"));
+  for (let i = 0; i < 4; i++) {
+    await setText("select * from events where payload = 'x'");
+    await runKey();
+  }
+  const after = await suggestAt("select * from events where ");
+  assert.ok(rank(after) < rank(before), `${rank(before)} -> ${rank(after)}`);
 });
 
 await test("lint marks problems as you type", async () => {

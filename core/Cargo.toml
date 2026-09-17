@@ -8,6 +8,9 @@ duckdb = { version = "=1.10505.0", features = ["bundled", "json", "parquet"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
+# DuckDB exports TIMESTAMPTZ with a named zone ("UTC", "America/…"); arrow
+# can only format those with its chrono-tz feature.
+arrow = { version = "58", default-features = false, features = ["chrono-tz"] }
 
 [dev-dependencies]
 tempfile = "3"

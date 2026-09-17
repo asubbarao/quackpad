@@ -61,12 +61,33 @@ export interface CatalogTable {
   schema: string;
   name: string;
   kind: string;
+  rows: number | null;
   columns: { name: string; type: string }[];
+}
+
+export interface TargetInfo {
+  name: string;
+  /** "local", "quack", "postgres" or "mysql". */
+  kind: string;
+}
+
+export interface ColumnStats {
+  name: string;
+  distinct: number | null;
+  has_nulls: boolean | null;
+  min: string | null;
+  max: string | null;
+}
+
+export interface TableStats {
+  rows: number | null;
+  columns: ColumnStats[];
 }
 
 export interface Catalog {
   target: string;
-  targets: string[];
+  target_kind: string;
+  targets: TargetInfo[];
   current_database: string;
   current_schema: string;
   databases: string[];
@@ -105,6 +126,7 @@ export interface Backend {
   lint(generation: number, sql: string): Promise<Diagnostic[] | null>;
   cancel(): Promise<void>;
   catalog(): Promise<Catalog>;
+  tableStats(database: string, schema: string, table: string, columns: string[]): Promise<TableStats>;
   reconnect(): Promise<RunResponse>;
   startupReport(): Promise<RunResponse | null>;
   loadText(name: TextFile): Promise<string>;
@@ -121,6 +143,7 @@ const tauriBackend: Backend = {
   lint: (generation, sql) => invoke("lint_sql", { generation, sql }),
   cancel: () => invoke("cancel"),
   catalog: () => invoke("get_catalog"),
+  tableStats: (database, schema, table, columns) => invoke("get_table_stats", { database, schema, table, columns }),
   reconnect: () => invoke("reconnect"),
   startupReport: () => invoke("startup_report"),
   loadText: (name) => invoke("load_text", { name }),
@@ -148,15 +171,20 @@ function mockBackend(): Backend {
   });
   const catalog: Catalog = {
     target: "remote",
-    targets: ["local", "remote"],
+    target_kind: "quack",
+    targets: [{ name: "local", kind: "local" }, { name: "remote", kind: "quack" }],
     current_database: "memory",
     current_schema: "main",
     databases: ["memory", "remote"],
     tables: [
-      { database: "memory", schema: "main", name: "events", kind: "table", columns: [
+      { database: "memory", schema: "main", name: "events", kind: "table", rows: 100000, columns: [
         { name: "event_id", type: "BIGINT" }, { name: "event_type", type: "VARCHAR" }, { name: "created_at", type: "TIMESTAMP" },
+        { name: "customer_id", type: "BIGINT" }, { name: "payload", type: "VARCHAR" },
       ] },
-      { database: "remote", schema: "sales", name: "orders", kind: "table", columns: [
+      { database: "memory", schema: "main", name: "customers", kind: "table", rows: 2000, columns: [
+        { name: "id", type: "BIGINT" }, { name: "name", type: "VARCHAR" }, { name: "region", type: "VARCHAR" },
+      ] },
+      { database: "remote", schema: "sales", name: "orders", kind: "table", rows: 5000, columns: [
         { name: "order_id", type: "BIGINT" }, { name: "amount", type: "DECIMAL(18,2)" },
       ] },
     ],
@@ -191,6 +219,23 @@ function mockBackend(): Backend {
       };
     },
     async setTarget(t) { state.target = t; },
+    async tableStats(_db, _schema, table) {
+      const stats: Record<string, TableStats> = {
+        events: { rows: 100000, columns: [
+          { name: "event_id", distinct: 100000, has_nulls: false, min: "1", max: "100000" },
+          { name: "event_type", distinct: 6, has_nulls: false, min: "click", max: "view" },
+          { name: "created_at", distinct: 99000, has_nulls: false, min: "2026-01-01", max: "2026-09-01" },
+          { name: "customer_id", distinct: 2000, has_nulls: false, min: "1", max: "2000" },
+          { name: "payload", distinct: 98000, has_nulls: true, min: null, max: null },
+        ] },
+        customers: { rows: 2000, columns: [
+          { name: "id", distinct: 2000, has_nulls: false, min: "1", max: "2000" },
+          { name: "name", distinct: 1990, has_nulls: false, min: null, max: null },
+          { name: "region", distinct: 4, has_nulls: false, min: "APAC", max: "US" },
+        ] },
+      };
+      return stats[table] ?? { rows: null, columns: [] };
+    },
     async lint(_generation, sql) {
       state.lints++;
       const out: Diagnostic[] = [];
@@ -203,7 +248,7 @@ function mockBackend(): Backend {
       return out;
     },
     async cancel() { state.cancels++; },
-    async catalog() { return { ...catalog, target: state.target }; },
+    async catalog() { return { ...catalog, target: state.target, target_kind: state.target === "local" ? "local" : "quack" }; },
     async reconnect() { return { target: state.target, statement_count: 0, executed: 0, result: null, error: null, interrupted: false, elapsed_ms: 0 }; },
     async startupReport() { return { target: state.target, statement_count: 0, executed: 0, result: null, error: null, interrupted: false, elapsed_ms: 0 }; },
     async loadText(name) { return state.files[name] ?? ""; },

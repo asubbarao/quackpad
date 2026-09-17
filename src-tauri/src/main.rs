@@ -13,7 +13,8 @@ use quackpad_core::catalog::{read_catalog, Catalog, FunctionInfo};
 use quackpad_core::engine::{Engine, InterruptHandleRef, RunResponse};
 use quackpad_core::ext_index::{self, ExtIndex, ExtRef};
 use quackpad_core::lint::{lint, Diagnostic, LintCache};
-use quackpad_core::source::{passthrough_func, remote_databases, Target};
+use quackpad_core::source::{resolve_target, Target};
+use quackpad_core::stats::{table_stats, TableStats};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -21,14 +22,20 @@ const DEFAULT_STARTUP_SQL: &str = "\
 -- Runs locally every time Quackpad starts or reconnects (Cmd+Shift+R).
 -- Save with Cmd+S. Errors here are shown but do not block the editor.
 --
--- To work on a Quack server, attach it here. Quackpad then sends every
--- statement to that server (via quack_query_by_name), and autocomplete
--- reads the server's catalog. Cmd+Shift+T switches between the server and
--- the local session.
+-- Attach remote databases here. Each one gets two modes (Cmd+Shift+T):
+--   CATALOG mode      statements run locally and reach the remote through
+--                     the attached catalog (remote.schema.table)
+--   PASSTHROUGH mode  statements are sent as-is to the remote engine
+--                     (quack_query_by_name / postgres_query / mysql_query),
+--                     and autocomplete and linting use the remote's catalog
+-- A Quack database starts in PASSTHROUGH mode.
 --
 -- INSTALL quack; LOAD quack;
 -- CREATE SECRET (TYPE quack, TOKEN 'your-token');
 -- ATTACH 'quack:localhost' AS remote;
+--
+-- INSTALL postgres; LOAD postgres;
+-- ATTACH 'host=localhost dbname=app user=me' AS pg (TYPE postgres, READ_ONLY);
 ";
 
 const DEFAULT_PAGE: &str = "select 42 as answer;\n";
@@ -64,27 +71,14 @@ enum Job {
     SetTarget(String, Sender<Result<(), String>>),
     /// Lint request tagged with its generation; stale ones are skipped.
     Lint(u64, String, Sender<Option<Vec<Diagnostic>>>),
+    Stats(StatsRequest, Sender<Result<TableStats, String>>),
 }
 
-/// Picks where statements run. `local` is attach mode; naming a database is
-/// passthrough mode, which only databases with an execution function can do.
-fn resolve_target(engine: &Engine, wanted: &str) -> Result<Target, String> {
-    let remotes = remote_databases(engine.connection());
-    match wanted {
-        "local" => Ok(Target::Local),
-        // Quack ATTACH scans are broken, so a Quack database has to default to
-        // passthrough. Postgres and MySQL read fine through their catalogs, so
-        // they stay in attach mode until someone asks for passthrough by name.
-        "auto" | "" => {
-            Ok(remotes.iter().find(|(_, t)| t == "quack").map_or(Target::Local, |(db, _)| Target::quack(db)))
-        }
-        name => match remotes.iter().find(|(db, _)| db == name) {
-            Some((db, kind)) => passthrough_func(kind)
-                .map(|func| Target::Remote { db: db.clone(), func: func.to_string() })
-                .ok_or_else(|| format!("{name} cannot run statements itself; use local")),
-            None => Err(format!("{name} is not an attached database that can run statements")),
-        },
-    }
+struct StatsRequest {
+    database: String,
+    schema: String,
+    table: String,
+    columns: Vec<String>,
 }
 
 struct Session {
@@ -140,14 +134,14 @@ fn start_session(state: &AppState) -> Result<RunResponse, String> {
             let mut lint_cache = LintCache::default();
             for job in rx {
                 // Anything but a lint may change what the catalog contains.
-                if !matches!(job, Job::Lint(..) | Job::Catalog(_)) {
+                if !matches!(job, Job::Lint(..) | Job::Catalog(_) | Job::Stats(..)) {
                     lint_cache.clear();
                 }
                 match job {
                     Job::Startup(sql, wanted, reply) => {
                         engine.set_target(Target::Local);
                         let mut report = engine.run(&sql, 100);
-                        match resolve_target(&engine, &wanted) {
+                        match resolve_target(engine.connection(), &wanted) {
                             Ok(t) => engine.set_target(t),
                             Err(e) if report.error.is_none() => {
                                 report.error = Some(quackpad_core::engine::RunError {
@@ -176,7 +170,18 @@ fn start_session(state: &AppState) -> Result<RunResponse, String> {
                         let _ = reply.send(read_catalog(engine.connection(), engine.target()));
                     }
                     Job::SetTarget(wanted, reply) => {
-                        let r = resolve_target(&engine, &wanted).map(|t| engine.set_target(t));
+                        let r = resolve_target(engine.connection(), &wanted).map(|t| engine.set_target(t));
+                        let _ = reply.send(r);
+                    }
+                    Job::Stats(req, reply) => {
+                        let r = table_stats(
+                            engine.connection(),
+                            engine.target(),
+                            &req.database,
+                            &req.schema,
+                            &req.table,
+                            &req.columns,
+                        );
                         let _ = reply.send(r);
                     }
                     Job::Lint(generation, sql, reply) => {
@@ -231,6 +236,22 @@ async fn set_target(state: State<'_, AppState>, target: String) -> Result<(), St
     settings["target"] = serde_json::Value::String(target);
     let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
     std::fs::write(state.path("settings.json"), text).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_table_stats(
+    state: State<'_, AppState>,
+    database: String,
+    schema: String,
+    table: String,
+    columns: Vec<String>,
+) -> Result<TableStats, String> {
+    let jobs = state.jobs()?;
+    let (tx, rx) = channel();
+    jobs.send(Job::Stats(StatsRequest { database, schema, table, columns }, tx)).map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|_| "session ended".to_string()))
+        .await
+        .map_err(|e| e.to_string())??
 }
 
 /// Returns None when a newer lint request superseded this one.
@@ -461,6 +482,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             run_sql,
             lint_sql,
+            get_table_stats,
             set_target,
             cancel,
             get_catalog,

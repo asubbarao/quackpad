@@ -5,7 +5,7 @@ import { backend, type RunResponse, type TextFile } from "./backend";
 import { CatalogStore, registerCompletion } from "./completion";
 import { ResultGrid } from "./grid";
 import { SchemaTree } from "./schema";
-import { mayChangeCatalog, quoteIdent } from "./sqltext";
+import { mayChangeCatalog, quoteIdent, statementRegionAt, tableRefs, tokenize } from "./sqltext";
 import "./styles.css";
 
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
@@ -18,6 +18,7 @@ const banner = $("banner");
 const sidebar = $("sidebar");
 
 const store = new CatalogStore();
+store.fetchStats = (t) => backend.tableStats(t.database, t.schema, t.name, t.columns.map((c) => c.name));
 registerCompletion(store);
 
 const dark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -146,6 +147,7 @@ async function run() {
     if (resp.result) grid.setResult(resp.result);
     else grid.showMessage("OK", "ok");
     setStatus(describe(resp));
+    store.usage.record(text, store);
   }
   if (mayChangeCatalog(text)) void refreshCatalog();
 }
@@ -180,6 +182,7 @@ async function lintPage() {
     console.warn("lint", e);
     return;
   }
+  prefetchStats();
   if (!diagnostics || generation !== lintGeneration || model.getValue() !== text) return;
   monaco.editor.setModelMarkers(
     model,
@@ -198,6 +201,20 @@ async function lintPage() {
       };
     }),
   );
+}
+
+/** Loads statistics for the tables in the statement being edited, so ranking has them when you type. */
+function prefetchStats() {
+  if (current !== "page" || !editor.hasTextFocus()) return;
+  const model = models.page;
+  const text = model.getValue();
+  const pos = editor.getPosition();
+  if (!pos) return;
+  const region = statementRegionAt(text, model.getOffsetAt(pos));
+  for (const r of tableRefs(tokenize(text.slice(region.start, region.end)))) {
+    const t = store.resolveTable(r.parts);
+    if (t) store.statsFor(t);
+  }
 }
 
 // ---------- format ----------
@@ -249,23 +266,29 @@ function updateRightStatus() {
   const where = c ? `${c.current_database}.${c.current_schema}` : "";
   statusRight.textContent = [indexNote, where, duckdbVersion && `DuckDB ${duckdbVersion}`].filter(Boolean).join("  ·  ");
   if (c) {
-    statusTarget.textContent = c.target === "local" ? "local" : `on ${c.target} (Quack)`;
-    statusTarget.className = c.target === "local" ? "" : "remote";
-    statusTarget.title = c.targets.length > 1 ? "Where statements run. Click or Cmd+Shift+T to switch." : "Where statements run. Attach a Quack server in the startup SQL to add one.";
+    const kindName: Record<string, string> = { quack: "Quack", postgres: "Postgres", mysql: "MySQL" };
+    const remotes = c.targets.length > 1;
+    statusTarget.textContent =
+      c.target_kind === "local" ? (remotes ? "local · CATALOG" : "local") : `${c.target} · PASSTHROUGH (${kindName[c.target_kind] ?? c.target_kind})`;
+    statusTarget.className = c.target_kind === "local" ? "" : "remote";
+    statusTarget.title = remotes
+      ? "ATTACH: statements run locally and reach remotes through attached catalogs.\nPASSTHROUGH: statements are sent as-is to the remote engine.\nClick or Cmd+Shift+T to switch."
+      : "Statements run in the local session. Attach a Quack, Postgres or MySQL database in the startup SQL (Cmd+,) to add PASSTHROUGH targets.";
   }
 }
 
 async function cycleTarget() {
   const c = store.catalog;
   if (!c || c.targets.length < 2) {
-    setStatus("No Quack server attached. Add one to the startup SQL (Cmd+,).");
+    setStatus("Nothing attached. Attach a Quack, Postgres or MySQL database in the startup SQL (Cmd+,).");
     return;
   }
   if (running) return;
-  const next = c.targets[(c.targets.indexOf(c.target) + 1) % c.targets.length];
+  const names = c.targets.map((t) => t.name);
+  const next = c.targets[(names.indexOf(c.target) + 1) % c.targets.length];
   try {
-    await backend.setTarget(next);
-    setStatus(next === "local" ? "Statements now run in the local session" : `Statements now run on ${next}`);
+    await backend.setTarget(next.name);
+    setStatus(next.kind === "local" ? "ATTACH mode: statements run in the local session" : `PASSTHROUGH mode: statements run on ${next.name}`);
   } catch (e) {
     setStatus(String(e), "error");
   }
@@ -376,7 +399,7 @@ editor.addAction({
     return ed.getAction(action)?.run();
   },
 });
-editor.addAction({ id: "quackpad.target", label: "Switch where statements run (local / Quack server)", keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyT], run: () => void cycleTarget() });
+editor.addAction({ id: "quackpad.target", label: "Switch mode: CATALOG (local) / PASSTHROUGH (remote)", keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyT], run: () => void cycleTarget() });
 statusTarget.addEventListener("click", () => void cycleTarget());
 editor.addAction({ id: "quackpad.index", label: "Index extension functions (core + installed community)", run: () => void rebuildIndex(false) });
 editor.addAction({ id: "quackpad.indexAll", label: "Index extension functions (core + ALL community — large download)", run: () => void rebuildIndex(true) });

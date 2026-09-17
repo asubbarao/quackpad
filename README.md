@@ -8,9 +8,27 @@ autocomplete that knows your tables, columns and functions.
   the run and is underlined on the failing statement.
 - **Autocomplete** for tables, views, columns (`alias.` works), databases,
   schemas, types (after `::`), settings (after `SET`) and functions, with
-  parameter hints (name + type for every overload) as you type arguments.
-  Function data comes from `duckdb_functions()`, so macros and loaded
-  extensions show up automatically.
+  parameter hints (name + type for every overload, plus kind, description and
+  examples) as you type arguments. Function data comes from
+  `duckdb_functions()`, so macros and loaded extensions show up automatically.
+- **Ranking that follows the clause you are in**, using the engine's own
+  statistics (DuckDB `stats()`: approximate distinct counts, min/max, nulls;
+  Postgres `pg_stats`; MySQL index cardinality) plus the columns you have
+  actually used before:
+  - `WHERE`: time columns and low-cardinality (categorical) columns first,
+    unique free-text columns last;
+  - `GROUP BY`: categorical and time columns first, near-unique columns last;
+  - `ORDER BY`: time, then numeric columns;
+  - `JOIN`: tables related to the ones already in `FROM`, inserted with their
+    `ON` clause (`customers c ON c.id = o.customer_id`, from `<table>_id` / `id`
+    and shared key-column names);
+  - `ON`: whole join conditions.
+  Column suggestions show the distinct count; the details pane shows range,
+  nulls and table size. Statistics load in the background for the tables in the
+  statement you are editing.
+- **SELECT shortcuts** (DuckDB): `*`, `COLUMNS(*)`, `COLUMNS('regex')`,
+  `COLUMNS(c -> …)`, `* EXCLUDE (…)`, `* REPLACE (…)`, `* RENAME (…)`,
+  `* LIKE '…'`, and `alias.*` / `alias.* EXCLUDE (…)`.
 - **Extension functions that are not loaded** are offered too. On first launch
   Quackpad indexes every core extension plus the community extensions you
   already have installed (see "Extension index").
@@ -38,51 +56,72 @@ autocomplete that knows your tables, columns and functions.
 | Cmd+B | Toggle schema sidebar (double-click inserts a name) |
 | Cmd+, | Edit startup SQL (Cmd+S saves and reconnects, Esc returns) |
 | Cmd+Shift+R | Reconnect (fresh session, reruns startup SQL) |
-| Cmd+Shift+T | Switch where statements run: Quack server ↔ local session (also: click the badge in the status bar) |
+| Cmd+Shift+T | Cycle CATALOG (local) / PASSTHROUGH (each attached remote); also: click the badge |
 | Cmd+Shift+P | Command palette (refresh schema, rebuild extension index, …) |
 | Cmd+Shift+Down / Cmd+L | Focus results / back to the editor |
 
-## Working on a Quack server
+## Remote databases: catalog and passthrough modes
 
-Attach the server in the startup SQL (Cmd+,):
+Attach Quack, Postgres or MySQL databases in the startup SQL (Cmd+,), or with
+`scripts/quackpad connect` (see "Driving it from an agent"):
 
 ```sql
 INSTALL quack; LOAD quack;
 CREATE SECRET (TYPE quack, TOKEN 'your-token');
 ATTACH 'quack:localhost' AS remote;
+
+INSTALL postgres; LOAD postgres;
+ATTACH 'host=localhost dbname=app user=me' AS pg (TYPE postgres);
 ```
 
-The startup SQL always runs in the local session. Once a Quack database is
-attached, Quackpad **sends every statement to that server** with
-`quack_query_by_name('remote', …)` instead of querying through the attached
-catalog, and autocomplete and the sidebar read the **server's** catalog: all of
-its databases and schemas, its macros, and the functions of extensions loaded
-on the server. The status bar badge shows where statements run; click it or
-press Cmd+Shift+T to switch between the server and the local session.
+The startup SQL always runs in the local session. The `ATTACH` is setup, not a
+mode: it makes a named local handle, and the two modes differ only in how a
+query then reaches the data through it. The status-bar badge shows the current
+mode; clicking it, Cmd+Shift+T or `scripts/quackpad target <name|local>`
+switches between them.
 
-Why not query through the ATTACH: in DuckDB 1.5.5, scans through a Quack
-ATTACH fail for tables outside the `main` schema ("Table with name … does not
-exist") and for any query that reads more than one remote table ("Multiple
-streaming scans … not supported"). The same statements work when run on the
-server via `quack_query`.
+- **CATALOG** (`local · CATALOG`): statements run in the local DuckDB session and
+  reach remotes through their attached catalogs (`remote.schema.table`,
+  `pg.public.orders`). DuckDB parses and plans, pushing filters and projections
+  down, and you can join local files with remote tables. The sidebar and
+  autocomplete list the remote tables under the attached name; for Quack they
+  are read from the server, because a Quack catalog does not list its tables
+  locally.
+- **PASSTHROUGH** (`remote · PASSTHROUGH (Quack)`): statements are handed whole to
+  the remote engine — `quack_query_by_name` for Quack, `postgres_query` /
+  `postgres_execute` for Postgres, `mysql_query` / `mysql_execute` for MySQL —
+  so you write that engine's SQL. Autocomplete, the sidebar, statistics and
+  linting all use the remote's own catalog (Postgres functions come from
+  `pg_proc`, keywords from `pg_get_keywords()`, and so on).
 
-Tested against a real Quack server:
+A Quack database starts in PASSTHROUGH mode: in DuckDB 1.5.5, scans through a
+Quack ATTACH lose the schema name (the client sends `SELECT … FROM orders` for
+`remote.sales.orders`) and allow only one remote table per query ("Multiple
+streaming scans … not supported"). Passthrough has neither problem.
+`settings.json` → `"target"` picks the mode at launch: `"auto"` (first Quack
+database, else catalog mode), `"local"`, or an attached name.
 
-- tables in any schema, joins across tables, and server macros all work;
-- `SET`, `SET VARIABLE`, temp tables and `USE` persist between runs (one
-  server session per Quackpad session);
-- tables created on the server show up on the next schema refresh;
-- errors come back with the server's `LINE n` pointer and are underlined in
-  the right place.
+The wrappers take an *attached database name*, so passthrough needs the
+`ATTACH` too. (`quack_query` takes a URI and token instead and needs no
+`ATTACH`, but then every statement repeats the token and there is no session to
+read a catalog from.) This is also why an `ATTACH` is never itself wrapped: the
+wrapper's first argument is what the `ATTACH` creates.
 
-Cancel (Cmd+.) works but only takes effect when the server returns its next
+Tested against real servers (Quack 1.5.5, Postgres 16, MariaDB):
+
+- Quack passthrough: tables in any schema, multi-table joins, server macros,
+  `SET`/`SET VARIABLE`/temp tables/`USE` persisting between runs, errors with the
+  server's `LINE n` pointer.
+- Postgres passthrough: Postgres-only syntax (`~`, `::float8`), DDL through
+  `postgres_execute`, `ERROR: … HINT: …` messages, lint via server-side PREPARE.
+- MySQL passthrough: DML through `mysql_execute`, `Unknown column …` located in
+  the editor.
+- Catalog mode lists all three without their system schemas.
+
+Cancel (Cmd+.) on a remote only takes effect when the server returns its next
 batch of rows, which can take several seconds.
 
-`settings.json` → `"target"` picks the target at launch: `"auto"` (the first
-Quack-attached database, else local; the default), `"local"`, or a database
-name. Switching with Cmd+Shift+T saves the choice there.
-
-Quackpad bundles **DuckDB 1.5.5** (with JSON and Parquet built in), so the
+Quackpad bundles **DuckDB 1.5.5** (with JSON and Parquet built in), so a Quack
 server should be on 1.5.x as well.
 
 ## Driving it from an agent
@@ -105,36 +144,6 @@ scripts/quackpad connect name=dev kind=quack dsn=quack:localhost:9494 token="$(c
 live session, and appends it to `startup.sql` so it survives the next launch.
 Kinds are `quack`, `postgres`, `mysql`, `sqlite` and `duckdb`; add `read_only=true`
 or `persist=false` as needed.
-
-## Catalog mode and passthrough mode
-
-There are two ways a statement can reach an attached database.
-
-Both start from the same `ATTACH`, which is setup rather than a mode: it makes
-a named local handle, and the two modes differ only in how a query then reaches
-the data through it.
-
-**Catalog mode** (the `local` target) runs the statement as typed and reaches
-the database through its catalog — `pg.public.orders`. DuckDB does the parsing
-and planning, pushing filters and projections down. This is the normal way to
-use DuckDB and the right one for Postgres, MySQL, SQLite and DuckDB files.
-
-**Passthrough mode** (target = a database name) hands each statement whole to
-the server that owns the data, wrapped in that engine's own execution function
-(`quack_query_by_name`, `postgres_query`, `mysql_query`), so the *server's*
-parser, planner and session see it. Use it when the SQL is written for that
-engine rather than for DuckDB. Quack has no choice: scans through a Quack
-`ATTACH` do not handle non-`main` schemas and allow only one remote table per
-query, so a Quack database is picked automatically at launch.
-
-The wrappers Quackpad uses take an *attached database name*, so passthrough
-needs the ATTACH too. (`quack_query` takes a URI and token instead and needs no
-ATTACH, but then every statement repeats the token and there is no session to
-read a catalog from.) This is why an ATTACH can never itself be wrapped: the
-wrapper's first argument is what the ATTACH creates.
-
-Cmd+Shift+T, the status bar badge, or `scripts/quackpad target <name|local>`
-switches between them.
 
 ## Build (macOS)
 
@@ -172,6 +181,7 @@ Everything lives in `~/Library/Application Support/dev.quackpad.app/`:
   ```json
   { "row_limit": 100000, "community_extensions": ["h3", "prql"], "index_parallelism": 8, "target": "auto" }
   ```
+- column usage for ranking is kept in the app's local storage
 - `extension-index-v1.5.5.json`: cached extension function index
 
 ## Extension index
