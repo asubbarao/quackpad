@@ -52,6 +52,9 @@ struct Settings {
     target: String,
     /// Port the pad routes are served on (loopback). 0 turns the pad off.
     pad_port: u16,
+    /// DuckDB memory_limit for this session once the pad serves. quackapi
+    /// would otherwise drop it to 256MB.
+    pad_memory_limit: String,
 }
 
 impl Default for Settings {
@@ -62,6 +65,7 @@ impl Default for Settings {
             index_parallelism: 8,
             target: "auto".into(),
             pad_port: 9449,
+            pad_memory_limit: "16GB".into(),
         }
     }
 }
@@ -239,7 +243,7 @@ fn start_session(app: &AppHandle) -> Result<RunResponse, String> {
     }
 
     let settings = state.settings();
-    let pad_cfg = (settings.pad_port != 0).then(|| pad_config(settings.pad_port));
+    let pad_cfg = (settings.pad_port != 0).then(|| pad_config(settings.pad_port, &settings.pad_memory_limit));
     let startup = state.read_or("startup.sql", DEFAULT_STARTUP_SQL);
     let (rtx, rrx) = channel();
     tx.send(Job::Startup(pad_cfg, startup, settings.target, rtx)).map_err(|e| e.to_string())?;
@@ -256,7 +260,7 @@ fn start_session(app: &AppHandle) -> Result<RunResponse, String> {
     Ok(report)
 }
 
-fn pad_config(port: u16) -> PadConfig {
+fn pad_config(port: u16, memory_limit: &str) -> PadConfig {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
     let user = std::env::var("USER").unwrap_or_else(|_| "me".into());
     let duck = PathBuf::from(&home).join(".duck");
@@ -267,22 +271,10 @@ fn pad_config(port: u16) -> PadConfig {
         owner: user,
         catalog_path: duck.join("pad.ducklake").display().to_string(),
         data_path: format!("{}/", duck.join("pad_data").display()),
-        // DuckDB's own default is 80% of RAM; say so explicitly so quackapi
-        // does not apply its 256MB server guard to the editor's session.
-        memory_limit: format!("{}GB", (total_memory_gb() * 8 / 10).max(1)),
+        memory_limit: memory_limit.to_string(),
     }
 }
 
-fn total_memory_gb() -> u64 {
-    Command::new("sysctl")
-        .args(["-n", "hw.memsize"])
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .map(|b| b / (1 << 30))
-        .unwrap_or(8)
-}
 
 enum PadJob {
     Save(String),

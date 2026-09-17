@@ -81,7 +81,7 @@ quackapi on `127.0.0.1:9449`; see README. `core/src/pad.rs` brings it up and
   old listener and detaches the catalog before the new session takes them
   (`Job::Stop`); a DuckDB-format catalog has one writer.
 - quackapi lowers `memory_limit` to 256MB unless `quackapi_serve` is given one;
-  the app passes 80% of RAM so the editor's own queries are not capped.
+  the app passes `pad_memory_limit` from settings (default 16GB).
 - Cmd+Enter semantics: selection if any, otherwise the statement at the cursor
   (`statementToRun`: blank line → previous statement). Cmd+A first runs the
   whole page; all statements run in order, the last result is shown, errors

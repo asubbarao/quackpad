@@ -160,7 +160,8 @@ prepared statement. The full list, with parameters, is `sql/pad_routes.sql`;
 `GET /openapi.json` and `/docs` describe them too.
 
 Set `"pad_port": 0` in `settings.json` to turn the pad off, or another port to
-move it. If `quackapi` or `ducklake` is not installed, the editor still opens
+move it. The session's memory limit while the pad serves is
+`"pad_memory_limit"` (default `"16GB"`). If `quackapi` or `ducklake` is not installed, the editor still opens
 and the banner says why the pad did not start.
 
 ## Build (macOS)
