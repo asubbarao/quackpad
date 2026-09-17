@@ -270,10 +270,21 @@ async function refreshCatalog() {
 
 let duckdbVersion = "";
 let indexNote = "";
+// "pad :9449" when the pad routes are being served, or why not.
+let padNote = "";
+
+async function refreshPadStatus() {
+  const status = await backend.padStatus();
+  const port = status?.match(/^pad on http:\/\/127\.0\.0\.1:(\d+)$/)?.[1];
+  padNote = port ? `pad :${port}` : status ? "pad off" : "";
+  if (status && !port) showBanner(status, "error");
+  updateRightStatus();
+}
+
 function updateRightStatus() {
   const c = store.catalog;
   const where = c ? `${c.current_database}.${c.current_schema}` : "";
-  statusRight.textContent = [indexNote, where, duckdbVersion && `DuckDB ${duckdbVersion}`].filter(Boolean).join("  ·  ");
+  statusRight.textContent = [indexNote, padNote, where, duckdbVersion && `DuckDB ${duckdbVersion}`].filter(Boolean).join("  ·  ");
   if (c) {
     const kindName: Record<string, string> = { quack: "Quack", postgres: "Postgres", mysql: "MySQL" };
     const remotes = c.targets.length > 1;
@@ -489,13 +500,13 @@ async function boot() {
   await backend.on<RunResponse | null>("session-ready", (report) => {
     reportStartup(report);
     void refreshCatalog();
+    void refreshPadStatus();
   });
-  // An agent can drive this same session through the control server. Reflect
-  // what it does here, or the next autosave would quietly undo its edit.
+  // An agent writes the page through the pad routes (POST /pad/save). Show its
+  // version here, or the next autosave would quietly undo its edit.
   await backend.on<string>("page-replaced", (text) => {
     if (models.page.getValue() !== text) models.page.setValue(text);
   });
-  await backend.on<string>("agent-changed", () => void refreshCatalog());
   await backend.on<{ done: number; total: number; extension: string }>("index-progress", (p) => {
     indexNote = `indexing extensions ${p.done}/${p.total}`;
     updateRightStatus();
@@ -515,6 +526,7 @@ async function boot() {
   if (report) {
     reportStartup(report);
     await refreshCatalog();
+    await refreshPadStatus();
   } else {
     setStatus("Starting DuckDB…", "busy");
   }

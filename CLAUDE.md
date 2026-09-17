@@ -8,7 +8,7 @@ Read README.md first for what the app does.
   (starts a real Quack server in-process) and the Postgres/MySQL tests (need
   servers, see below). Each skips itself if its extension is not installed.
 - `src/` (frontend): `npm run build` and 28 browser tests (`npm run test:ui`,
-  mock backend) pass. Tests trigger editor actions through `window.__quackpad`
+  mock backend) pass (29 on the pad-app branch). Tests trigger editor actions through `window.__quackpad`
   (mock mode only) because headless Chromium owns ⌃L / ⌃T.
 - `src-tauri/src/main.rs` passes `cargo check` on Linux; the app has been built
   and used on macOS.
@@ -44,29 +44,13 @@ Read README.md first for what the app does.
      autocomplete labelled with its extension.
 7. Commit fixes with clear messages and push.
 
-## Driving the app as an agent (`scripts/quackpad`)
+## Driving the app as an agent: the pad
 
-The editor keeps one DuckDB session open for as long as its window is, so an
-agent that opens its own DuckDB connection sees a different database than the
-person does: none of their ATTACHes, temp tables or SET VARIABLEs. The app
-therefore serves its *own* session over HTTP on loopback, and writes the port
-and a bearer token to `agent.json` in the config directory when it starts.
-
-```bash
-scripts/quackpad status
-scripts/quackpad run 'select count(*) from dev.main.events'
-scripts/quackpad connect name=dev kind=quack dsn=quack:localhost:9494 token="$(cat ~/.duck/token)"
-scripts/quackpad set-page 'select 1'      # the open window updates
-```
-
-`connect` builds the ATTACH (and, for Quack, the scoped secret) from
-`core/src/connect.rs`, runs it in the live session and appends it to
-`startup.sql`, so the connection survives the next launch. Pass `persist=false`
-for a connection that should not.
-
-Endpoints are in `src-tauri/src/agent.rs`: `/status`, `/run`, `/catalog`,
-`/target`, `/page` (GET and POST), `/connect`, `/cancel`, `/reconnect`, and an
-unauthenticated `/health`.
+The app's own session serves the pad routes (`sql/pad_routes.sql`) with
+quackapi on `127.0.0.1:9449`; see README. `core/src/pad.rs` brings it up and
+`pad_serves_its_own_routes` tests it end to end over HTTP (skips unless
+`quackapi` and `ducklake` are installed). The old tiny_http control server,
+`agent.json` and `scripts/quackpad` are gone.
 
 ## Design constraints (do not undo)
 
@@ -90,9 +74,14 @@ unauthenticated `/health`.
   An ATTACH is what creates the local handle to a server, so wrapping one in
   `quack_query_by_name` attaches it on the far side instead — which is a real
   side effect on someone else's server, not just a no-op.
-- The control server binds 127.0.0.1 only and its token comes from
-  /dev/urandom; `agent.json` is written 0600. Holding that token means running
-  SQL in the person's session, so neither of those is optional.
+- The pad listens on 127.0.0.1 only. `/sql` runs SELECTs only (`query()` refuses
+  anything else) and every write route is one prepared statement; nothing
+  builds SQL from a request.
+- The pad comes up before the person's startup SQL, and a reconnect stops the
+  old listener and detaches the catalog before the new session takes them
+  (`Job::Stop`); a DuckDB-format catalog has one writer.
+- quackapi lowers `memory_limit` to 256MB unless `quackapi_serve` is given one;
+  the app passes 80% of RAM so the editor's own queries are not capped.
 - Cmd+Enter semantics: selection if any, otherwise the statement at the cursor
   (`statementToRun`: blank line → previous statement). Cmd+A first runs the
   whole page; all statements run in order, the last result is shown, errors

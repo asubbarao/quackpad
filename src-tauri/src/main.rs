@@ -1,10 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod agent;
-
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,6 +11,7 @@ use quackpad_core::catalog::{read_catalog, Catalog, FunctionInfo};
 use quackpad_core::engine::{Engine, InterruptHandleRef, RunResponse};
 use quackpad_core::ext_index::{self, ExtIndex, ExtRef};
 use quackpad_core::lint::{lint, Diagnostic, LintCache};
+use quackpad_core::pad::{self, Pad, PadConfig};
 use quackpad_core::source::{resolve_target, Target};
 use quackpad_core::stats::{table_stats, TableStats};
 use serde::{Deserialize, Serialize};
@@ -51,22 +50,30 @@ struct Settings {
     /// "auto" (first Quack-attached database, else local), "local", or a
     /// database name.
     target: String,
+    /// Port the pad routes are served on (loopback). 0 turns the pad off.
+    pad_port: u16,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { row_limit: 100_000, community_extensions: vec![], index_parallelism: 8, target: "auto".into() }
+        Self {
+            row_limit: 100_000,
+            community_extensions: vec![],
+            index_parallelism: 8,
+            target: "auto".into(),
+            pad_port: 9449,
+        }
     }
 }
 
 enum Job {
-    /// Runs the startup SQL locally, then selects the run target.
-    Startup(String, String, Sender<RunResponse>),
+    /// Brings the pad up (if configured), runs the startup SQL locally, then
+    /// selects the run target.
+    Startup(Option<PadConfig>, String, String, Sender<(RunResponse, Option<Pad>, Option<String>)>),
+    /// Stops the pad's listener and detaches its catalog so the next session
+    /// can take both.
+    Stop(Sender<()>),
     Run(String, usize, Sender<RunResponse>),
-    /// Attaching always happens in the local session, whatever the run target
-    /// is. An ATTACH is what creates the local handle to a server, so sending
-    /// one through a passthrough wrapper would attach it on the far side.
-    Connect(String, Sender<RunResponse>),
     Catalog(Sender<Catalog>),
     SetTarget(String, Sender<Result<(), String>>),
     /// Lint request tagged with its generation; stale ones are skipped.
@@ -93,6 +100,8 @@ struct AppState {
     session: Mutex<Option<Session>>,
     startup_report: Mutex<Option<RunResponse>>,
     indexing: Mutex<bool>,
+    pad: Mutex<Option<Sender<PadJob>>>,
+    pad_status: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -121,8 +130,10 @@ impl AppState {
     }
 }
 
-/// Starts a fresh DuckDB session on its own thread and runs the startup SQL.
-fn start_session(state: &AppState) -> Result<RunResponse, String> {
+/// Starts a fresh DuckDB session on its own thread, brings the pad up, and
+/// runs the startup SQL.
+fn start_session(app: &AppHandle) -> Result<RunResponse, String> {
+    let state = app.state::<AppState>();
     let mut engine = Engine::open_in_memory().map_err(|e| e.to_string())?;
     let interrupt = InterruptHandleRef(engine.interrupt_handle());
     let lint_gen = Arc::new(AtomicU64::new(0));
@@ -138,8 +149,30 @@ fn start_session(state: &AppState) -> Result<RunResponse, String> {
                     lint_cache.clear();
                 }
                 match job {
-                    Job::Startup(sql, wanted, reply) => {
+                    Job::Startup(pad_cfg, sql, wanted, reply) => {
                         engine.set_target(Target::Local);
+                        // The pad comes up before the person's startup SQL so a
+                        // mistake there cannot take the agents' door down with it.
+                        let (pad, pad_status) = match pad_cfg {
+                            None => (None, None),
+                            Some(cfg) => {
+                                let up = engine.run(&pad::setup_sql(&cfg), 10);
+                                match up.error {
+                                    Some(e) => {
+                                        // pad.sql is one transaction; don't leave it open
+                                        let _ = engine.run("ROLLBACK", 1);
+                                        (None, Some(format!("pad did not start: {}", e.message)))
+                                    }
+                                    None => match engine.connection().try_clone() {
+                                        Ok(conn) => (
+                                            Some(Pad::new(conn, &cfg.console_id)),
+                                            Some(format!("pad on http://127.0.0.1:{}", cfg.port)),
+                                        ),
+                                        Err(e) => (None, Some(format!("pad did not start: {e}"))),
+                                    },
+                                }
+                            }
+                        };
                         let mut report = engine.run(&sql, 100);
                         match resolve_target(engine.connection(), &wanted) {
                             Ok(t) => engine.set_target(t),
@@ -154,17 +187,15 @@ fn start_session(state: &AppState) -> Result<RunResponse, String> {
                             Err(_) => {}
                         }
                         report.target = engine.target().label();
-                        let _ = reply.send(report);
+                        let _ = reply.send((report, pad, pad_status));
+                    }
+                    Job::Stop(reply) => {
+                        engine.set_target(Target::Local);
+                        let _ = engine.run(pad::STOP_SQL, 1);
+                        let _ = reply.send(());
                     }
                     Job::Run(sql, limit, reply) => {
                         let _ = reply.send(engine.run(&sql, limit));
-                    }
-                    Job::Connect(sql, reply) => {
-                        let previous = engine.target().clone();
-                        engine.set_target(Target::Local);
-                        let report = engine.run(&sql, 1);
-                        engine.set_target(previous);
-                        let _ = reply.send(report);
                     }
                     Job::Catalog(reply) => {
                         let _ = reply.send(read_catalog(engine.connection(), engine.target()));
@@ -195,18 +226,132 @@ fn start_session(state: &AppState) -> Result<RunResponse, String> {
         .map_err(|e| e.to_string())?;
 
     // Replacing the old session drops its sender, which ends its thread once
-    // any in-flight job finishes.
+    // any in-flight job finishes. Its pad has to let go of the port and the
+    // catalog first, or the new session cannot take them.
     let old = state.session.lock().unwrap().replace(Session { jobs: tx.clone(), interrupt, lint_gen });
+    state.pad.lock().unwrap().take();
     if let Some(old) = old {
         old.interrupt.interrupt();
+        let (stx, srx) = channel();
+        if old.jobs.send(Job::Stop(stx)).is_ok() {
+            let _ = srx.recv_timeout(Duration::from_secs(10));
+        }
     }
 
+    let settings = state.settings();
+    let pad_cfg = (settings.pad_port != 0).then(|| pad_config(settings.pad_port));
     let startup = state.read_or("startup.sql", DEFAULT_STARTUP_SQL);
     let (rtx, rrx) = channel();
-    tx.send(Job::Startup(startup, state.settings().target, rtx)).map_err(|e| e.to_string())?;
-    let report = rrx.recv().map_err(|e| e.to_string())?;
+    tx.send(Job::Startup(pad_cfg, startup, settings.target, rtx)).map_err(|e| e.to_string())?;
+    let (report, pad, pad_status) = rrx.recv().map_err(|e| e.to_string())?;
+    if let Some(msg) = &pad_status {
+        eprintln!("quackpad: {msg}");
+    }
+    *state.pad_status.lock().unwrap() = pad_status;
+    if let Some(pad) = pad {
+        let page = state.read_or("page.sql", DEFAULT_PAGE);
+        *state.pad.lock().unwrap() = Some(start_pad_thread(app.clone(), pad, page));
+    }
     *state.startup_report.lock().unwrap() = Some(report.clone());
     Ok(report)
+}
+
+fn pad_config(port: u16) -> PadConfig {
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+    let user = std::env::var("USER").unwrap_or_else(|_| "me".into());
+    let duck = PathBuf::from(&home).join(".duck");
+    let _ = std::fs::create_dir_all(&duck);
+    PadConfig {
+        port,
+        console_id: format!("human:{user}"),
+        owner: user,
+        catalog_path: duck.join("pad.ducklake").display().to_string(),
+        data_path: format!("{}/", duck.join("pad_data").display()),
+        // DuckDB's own default is 80% of RAM; say so explicitly so quackapi
+        // does not apply its 256MB server guard to the editor's session.
+        memory_limit: format!("{}GB", (total_memory_gb() * 8 / 10).max(1)),
+    }
+}
+
+fn total_memory_gb() -> u64 {
+    Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|b| b / (1 << 30))
+        .unwrap_or(8)
+}
+
+enum PadJob {
+    Save(String),
+    Run(String, RunResponse),
+}
+
+/// Owns the pad connection. Saves the page, records runs, and once a second
+/// looks for a newer version written by someone else (an agent, through the
+/// routes) and hands it to the editor.
+fn start_pad_thread(app: AppHandle, pad: Pad, file_page: String) -> Sender<PadJob> {
+    let (tx, rx) = channel::<PadJob>();
+    std::thread::Builder::new()
+        .name("pad".into())
+        .spawn(move || {
+            let (mut version, mut text) = match pad.latest() {
+                Ok(Some(v)) => {
+                    if v.page != file_page {
+                        let _ = app.emit("page-replaced", v.page.clone());
+                    }
+                    (v.version, v.page)
+                }
+                _ => (pad.save(&file_page, "edit").unwrap_or(0), file_page),
+            };
+            loop {
+                match rx.recv_timeout(Duration::from_secs(1)) {
+                    Ok(PadJob::Save(page)) => {
+                        if page != text {
+                            match pad.save(&page, "edit") {
+                                Ok(v) => {
+                                    version = v;
+                                    text = page;
+                                }
+                                Err(e) => eprintln!("quackpad: pad save failed: {e}"),
+                            }
+                        }
+                    }
+                    Ok(PadJob::Run(sql, resp)) => {
+                        if let Err(e) = pad.record_run(version, &sql, &resp) {
+                            eprintln!("quackpad: pad run not recorded: {e}");
+                        }
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        if let Ok(Some(v)) = pad.latest() {
+                            if v.version > version {
+                                version = v.version;
+                                if v.saved_by != pad.console() && v.page != text {
+                                    text = v.page.clone();
+                                    let _ = app.emit("page-replaced", v.page);
+                                }
+                            }
+                        }
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        })
+        .expect("spawn pad thread");
+    tx
+}
+
+fn pad_send(state: &AppState, job: PadJob) {
+    if let Some(tx) = state.pad.lock().unwrap().as_ref() {
+        let _ = tx.send(job);
+    }
+}
+
+#[tauri::command]
+fn pad_status(state: State<'_, AppState>) -> Option<String> {
+    state.pad_status.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -214,10 +359,12 @@ async fn run_sql(state: State<'_, AppState>, sql: String) -> Result<RunResponse,
     let jobs = state.jobs()?;
     let limit = state.settings().row_limit;
     let (tx, rx) = channel();
-    jobs.send(Job::Run(sql, limit, tx)).map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|_| "session ended".to_string()))
+    jobs.send(Job::Run(sql.clone(), limit, tx)).map_err(|e| e.to_string())?;
+    let resp = tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|_| "session ended".to_string()))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    pad_send(&state, PadJob::Run(sql, resp.clone()));
+    Ok(resp)
 }
 
 #[tauri::command]
@@ -289,7 +436,7 @@ async fn get_catalog(state: State<'_, AppState>) -> Result<Catalog, String> {
 
 #[tauri::command]
 async fn reconnect(app: AppHandle) -> Result<RunResponse, String> {
-    tauri::async_runtime::spawn_blocking(move || start_session(&app.state::<AppState>()))
+    tauri::async_runtime::spawn_blocking(move || start_session(&app))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -315,6 +462,9 @@ fn save_text(state: State<'_, AppState>, name: String, text: String) -> Result<(
         "startup" => "startup.sql",
         _ => return Err(format!("unknown file {name}")),
     };
+    if name == "page" {
+        pad_send(&state, PadJob::Save(text.clone()));
+    }
     write_text_file(&state, file, &text)
 }
 
@@ -464,17 +614,12 @@ fn main() {
                 session: Mutex::new(None),
                 startup_report: Mutex::new(None),
                 indexing: Mutex::new(false),
+                pad: Mutex::new(None),
+                pad_status: Mutex::new(None),
             });
-            // The control server is how an agent reaches this session. Failing
-            // to start it must not stop the editor from opening.
-            match agent::start(app.handle()) {
-                Ok(url) => eprintln!("quackpad agent listening on {url}"),
-                Err(e) => eprintln!("quackpad agent did not start: {e}"),
-            }
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                let state = handle.state::<AppState>();
-                let report = start_session(&state);
+                let report = start_session(&handle);
                 let _ = handle.emit("session-ready", report.ok());
             });
             Ok(())
@@ -488,6 +633,7 @@ fn main() {
             get_catalog,
             reconnect,
             startup_report,
+            pad_status,
             load_text,
             save_text,
             app_info,

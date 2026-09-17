@@ -137,6 +137,8 @@ export interface Backend {
   tableStats(database: string, schema: string, table: string, columns: string[]): Promise<TableStats>;
   reconnect(): Promise<RunResponse>;
   startupReport(): Promise<RunResponse | null>;
+  /** "pad on http://127.0.0.1:<port>", "pad did not start: …", or null when the pad is off. */
+  padStatus(): Promise<string | null>;
   loadText(name: TextFile): Promise<string>;
   saveText(name: TextFile, text: string): Promise<void>;
   appInfo(): Promise<AppInfo>;
@@ -154,6 +156,7 @@ const tauriBackend: Backend = {
   tableStats: (database, schema, table, columns) => invoke("get_table_stats", { database, schema, table, columns }),
   reconnect: () => invoke("reconnect"),
   startupReport: () => invoke("startup_report"),
+  padStatus: () => invoke("pad_status"),
   loadText: (name) => invoke("load_text", { name }),
   saveText: (name, text) => invoke("save_text", { name, text }),
   appInfo: () => invoke("app_info"),
@@ -264,6 +267,7 @@ function mockBackend(): Backend {
     async cancel() { state.cancels++; },
     async catalog() { return { ...catalog, target: state.target, target_kind: state.target === "local" ? "local" : "quack" }; },
     async reconnect() { return { target: state.target, statement_count: 0, executed: 0, result: null, error: null, interrupted: false, elapsed_ms: 0 }; },
+    async padStatus() { return "pad on http://127.0.0.1:9449"; },
     async startupReport() { return { target: state.target, statement_count: 0, executed: 0, result: null, error: null, interrupted: false, elapsed_ms: 0 }; },
     async loadText(name) { return state.files[name] ?? ""; },
     async saveText(name, text) { state.files[name] = text; },

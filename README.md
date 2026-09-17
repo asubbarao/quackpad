@@ -71,8 +71,7 @@ autocomplete that knows your tables, columns and functions.
 
 ## Remote databases: catalog and passthrough modes
 
-Attach Quack, Postgres or MySQL databases in the startup SQL (Cmd+,), or with
-`scripts/quackpad connect` (see "Driving it from an agent"):
+Attach Quack, Postgres or MySQL databases in the startup SQL (Cmd+,):
 
 ```sql
 INSTALL quack; LOAD quack;
@@ -86,8 +85,7 @@ ATTACH 'host=localhost dbname=app user=me' AS pg (TYPE postgres);
 The startup SQL always runs in the local session. The `ATTACH` is setup, not a
 mode: it makes a named local handle, and the two modes differ only in how a
 query then reaches the data through it. The status-bar badge shows the current
-mode; clicking it, Cmd+Shift+T or `scripts/quackpad target <name|local>`
-switches between them.
+mode; clicking it or Cmd+Shift+T switches between them.
 
 - **CATALOG** (`local · CATALOG`): statements run in the local DuckDB session and
   reach remotes through their attached catalogs (`remote.schema.table`,
@@ -133,26 +131,37 @@ batch of rows, which can take several seconds.
 Quackpad bundles **DuckDB 1.5.5** (with JSON and Parquet built in), so a Quack
 server should be on 1.5.x as well.
 
-## Driving it from an agent
+## Driving it from an agent: the pad
 
-Quackpad keeps one DuckDB session open for as long as its window is, so
-everything you have attached, `SET` or created stays live. An agent that opened
-its own DuckDB connection would see none of that, so the app serves **its own
-session** over HTTP on loopback and writes the port and a bearer token to
-`agent.json` beside the other files.
+When Quackpad starts, its own DuckDB session loads `quackapi`, attaches the pad
+catalog (`~/.duck/pad.ducklake`, a DuckLake), creates the routes in
+`sql/pad_routes.sql`, and serves them on `http://127.0.0.1:9449`. There is no
+other server: the pad is this session. The status bar shows `pad :9449`.
+
+Everything the person does lands as rows: each page save is a `pad.versions`
+row, each Cmd+Enter a `pad.runs` row (with the error, if it failed). An agent
+reads and writes those through the routes; when it saves a new version of the
+page, the open editor shows it within a second.
 
 ```bash
-scripts/quackpad status                       # where statements run, what is attached
-scripts/quackpad run 'select count(*) from events'
-scripts/quackpad catalog                      # databases, schemas, tables, columns, functions
-scripts/quackpad set-page 'select 1'          # the open window updates
-scripts/quackpad connect name=dev kind=quack dsn=quack:localhost:9494 token="$(cat ~/.duck/token)"
+curl -s localhost:9449/pad/consoles                      # open consoles
+curl -s localhost:9449/pad/page/human:$USER              # the page as it is now
+curl -s localhost:9449/pad/work/human:$USER              # --# lines not yet ticked
+curl -s localhost:9449/pad/failures/human:$USER          # runs that failed
+curl -s -X POST localhost:9449/sql -H 'content-type: application/json' \
+     -d '{"q":"SELECT sql, error FROM pad.runs ORDER BY started_at DESC LIMIT 5"}'
+curl -s -X POST localhost:9449/pad/save -H 'content-type: application/json' \
+     -d '{"console_id":"human:'$USER'","page":"select 1;","reason":"agent","saved_by":"claude:<session>"}'
 ```
 
-`connect` builds the `ATTACH` (and, for Quack, a scoped secret), runs it in the
-live session, and appends it to `startup.sql` so it survives the next launch.
-Kinds are `quack`, `postgres`, `mysql`, `sqlite` and `duckdb`; add `read_only=true`
-or `persist=false` as needed.
+`/sql` answers one SELECT as NDJSON (also the target for self-dispatch, see
+`sql/selfdispatch.sql`). Writes are the `/pad/*` POST routes; each is one
+prepared statement. The full list, with parameters, is `sql/pad_routes.sql`;
+`GET /openapi.json` and `/docs` describe them too.
+
+Set `"pad_port": 0` in `settings.json` to turn the pad off, or another port to
+move it. If `quackapi` or `ducklake` is not installed, the editor still opens
+and the banner says why the pad did not start.
 
 ## Build (macOS)
 

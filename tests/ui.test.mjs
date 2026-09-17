@@ -76,6 +76,10 @@ await test("loads saved page", async () => {
   assert.match(text.replace(/ /g, " "), /select 42 as answer/);
 });
 
+await test("status bar shows the pad port", async () => {
+  await page.waitForFunction(() => document.getElementById("status-right").textContent.includes("pad :9449"), null, { timeout: 5000 });
+});
+
 await test("Cmd+Enter with no selection runs the statement at the cursor", async () => {
   await setText("select 1;\n\nselect 2\n  from t;\n\nselect 3");
   await page.keyboard.press(TOP);

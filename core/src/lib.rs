@@ -3,6 +3,7 @@ pub mod connect;
 pub mod engine;
 pub mod ext_index;
 pub mod lint;
+pub mod pad;
 pub mod source;
 pub mod split;
 pub mod stats;
