@@ -7,8 +7,9 @@ Read README.md first for what the app does.
 - `core/` (Rust): all 41 tests pass on Linux (with json/parquet), including `quack_target_runs_on_the_server`
   (starts a real Quack server in-process) and the Postgres/MySQL tests (need
   servers, see below). Each skips itself if its extension is not installed.
-- `src/` (frontend): `npm run build` and 23 browser tests (`npm run test:ui`,
-  mock backend) pass.
+- `src/` (frontend): `npm run build` and 28 browser tests (`npm run test:ui`,
+  mock backend) pass. Tests trigger editor actions through `window.__quackpad`
+  (mock mode only) because headless Chromium owns ⌃L / ⌃T.
 - `src-tauri/src/main.rs` passes `cargo check` on Linux; the app has been built
   and used on macOS.
 - `core/Cargo.toml` enables `json` and `parquet` on the `duckdb` crate, and

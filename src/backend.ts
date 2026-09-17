@@ -84,6 +84,12 @@ export interface TableStats {
   columns: ColumnStats[];
 }
 
+export interface ExtensionInfo {
+  name: string;
+  installed: boolean;
+  loaded: boolean;
+}
+
 export interface Catalog {
   target: string;
   target_kind: string;
@@ -96,6 +102,8 @@ export interface Catalog {
   keywords: string[];
   types: string[];
   settings: string[];
+  /** All core extensions plus installed community ones, with state. */
+  extensions: ExtensionInfo[];
   warnings: string[];
 }
 
@@ -197,6 +205,12 @@ function mockBackend(): Backend {
     keywords: ["select", "from", "where", "group", "order", "by", "join", "as", "on", "limit"],
     types: ["BIGINT", "VARCHAR", "TIMESTAMP"],
     settings: ["threads", "memory_limit"],
+    extensions: [
+      { name: "json", installed: true, loaded: true },
+      { name: "h3", installed: true, loaded: false },
+      { name: "spatial", installed: false, loaded: false },
+      { name: "httpfs", installed: false, loaded: false },
+    ],
     warnings: [],
   };
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -255,8 +269,11 @@ function mockBackend(): Backend {
     async saveText(name, text) { state.files[name] = text; },
     async appInfo() { return { config_dir: "(mock)", duckdb_version: "mock" }; },
     async extIndex() {
-      return { duckdb_version: "mock", extensions: ["h3"], failures: [], functions: [
+      return { duckdb_version: "mock", extensions: ["h3", "spatial", "pdf"], failures: [], functions: [
         fn("h3_latlng_to_cell", ["lat", "lng", "resolution"], ["DOUBLE", "DOUBLE", "INTEGER"], "UBIGINT", "Convert lat/lng to an H3 cell", "h3"),
+        fn("h3_cell_to_parent", ["cell", "resolution"], ["UBIGINT", "INTEGER"], "UBIGINT", "Parent cell", "h3"),
+        fn("st_area", ["geom"], ["GEOMETRY"], "DOUBLE", "Area of a geometry", "spatial"),
+        { ...fn("pdf_text", ["path"], ["VARCHAR"], "", "Text of a PDF", "pdf"), kind: "table", return_type: null },
       ] };
     },
     async rebuildExtIndex() {},

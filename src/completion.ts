@@ -14,6 +14,23 @@ import { clauseOf, tableKey, Usage, type Clause } from "./usage";
 type Kind = monaco.languages.CompletionItemKind;
 type Dialect = "duckdb" | "postgres" | "mysql";
 
+/** A one-shot narrowing of the next suggestion list (⌃L, ⌃T, ⌃; or `ext.`). */
+export type Forced = { kind: "extension"; name: string } | { kind: "extensions" } | { kind: "tables" } | { kind: "settings" };
+
+export interface ExtState {
+  /** In the engine's own list: a core extension, or an installed community one. */
+  known: boolean;
+  installed: boolean;
+  loaded: boolean;
+}
+
+/** Statement that makes an extension's functions callable, or "" when it already is. */
+export function loadStatement(name: string, st: ExtState): string {
+  if (st.loaded) return "";
+  if (st.installed) return `LOAD ${name};`;
+  return st.known ? `INSTALL ${name}; LOAD ${name};` : `INSTALL ${name} FROM community; LOAD ${name};`;
+}
+
 /** Catalog data indexed for fast lookup by the completion providers. */
 export class CatalogStore {
   catalog: Catalog | null = null;
@@ -24,7 +41,43 @@ export class CatalogStore {
   private tablesByName = new Map<string, CatalogTable[]>();
   private funcs = new Map<string, FunctionInfo[]>();
   private stats = new Map<string, TableStats | "pending" | "failed">();
+  /** Extension name → function names, from the index (live functions carry no extension). */
+  private byExtension = new Map<string, Set<string>>();
   reserved = new Set<string>();
+  forced: Forced | null = null;
+  /** Set by the app: re-open the suggestion list after `forced` changes. */
+  onForced: (() => void) | null = null;
+
+  /** Narrow the next suggestion list and open it. */
+  force(f: Forced) {
+    this.forced = f;
+    this.onForced?.();
+  }
+
+  extState(name: string): ExtState {
+    const e = this.catalog?.extensions.find((x) => x.name.toLowerCase() === name.toLowerCase());
+    return e ? { known: true, installed: e.installed, loaded: e.loaded } : { known: false, installed: false, loaded: false };
+  }
+
+  /** Every extension name the session or the index knows, lowercase. */
+  extensionNames(): Set<string> {
+    const out = new Set<string>();
+    for (const e of this.catalog?.extensions ?? []) out.add(e.name.toLowerCase());
+    for (const e of this.extIndex?.extensions ?? []) out.add(e.toLowerCase());
+    for (const k of this.byExtension.keys()) out.add(k);
+    return out;
+  }
+
+  /** Overload lists of one extension's functions (index-known names, live overloads when loaded). */
+  functionsOf(ext: string): FunctionInfo[][] {
+    const names = this.byExtension.get(ext.toLowerCase()) ?? new Set();
+    const out: FunctionInfo[][] = [];
+    for (const n of names) {
+      const list = this.funcs.get(n);
+      if (list) out.push(list);
+    }
+    return out;
+  }
 
   setCatalog(c: Catalog) {
     this.catalog = c;
@@ -52,6 +105,14 @@ export class CatalogStore {
   private rebuild() {
     this.tablesByName.clear();
     this.funcs.clear();
+    this.byExtension.clear();
+    for (const f of this.extIndex?.functions ?? []) {
+      if (f.extension) {
+        const k = f.extension.toLowerCase();
+        if (!this.byExtension.has(k)) this.byExtension.set(k, new Set());
+        this.byExtension.get(k)!.add(f.name.toLowerCase());
+      }
+    }
     const c = this.catalog;
     if (c) {
       for (const t of c.tables) push(this.tablesByName, t.name.toLowerCase(), t);
@@ -360,6 +421,10 @@ export function registerCompletion(store: CatalogStore): monaco.IDisposable[] {
   const K = monaco.languages.CompletionItemKind;
   const Snippet = monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet;
 
+  const namespaceCommand = monaco.editor.registerCommand("quackpad.namespace", (_accessor, name: string) => {
+    store.force({ kind: "extension", name });
+  });
+
   const completion = monaco.languages.registerCompletionItemProvider("sql", {
     triggerCharacters: [".", '"', ":"],
     provideCompletionItems(model, position) {
@@ -384,11 +449,83 @@ export function registerCompletion(store: CatalogStore): monaco.IDisposable[] {
       const clause = clauseOf(ctx.keyword);
       const dialect = store.dialect();
 
+      // Picking a function from an extension that is not loaded also inserts
+      // the INSTALL/LOAD line above the statement, once.
+      const loadEdits = (f: FunctionInfo): Partial<monaco.languages.CompletionItem> => {
+        if (!f.extension) return {};
+        const st = store.extState(f.extension);
+        const load = loadStatement(f.extension, st);
+        if (!load || new RegExp(`\\bLOAD\\s+${f.extension}\\b`, "i").test(text)) return {};
+        const at = model.getPositionAt(region.start);
+        return {
+          additionalTextEdits: [{ range: new monaco.Range(at.lineNumber, 1, at.lineNumber, 1), text: load + "\n" }],
+          detail: st.installed ? `adds LOAD ${f.extension}` : `adds INSTALL + LOAD ${f.extension}`,
+        };
+      };
+      const addExtensionFunctions = (ext: string, at: monaco.IRange, typed = "") => {
+        const lists = store.functionsOf(ext);
+        for (const list of lists) {
+          // Monaco filters by the text between the range start and the cursor,
+          // so when the range swallows `ext.` the filter text must start with it.
+          addFunction(add, K, list[0].name, list, sortKey(0, 0, list[0].name), { ...loadEdits(list[0]), range: at, filterText: typed + list[0].name });
+        }
+        if (!lists.length) {
+          add(ext, K.Module, "0", { insertText: "", detail: "no indexed functions — Cmd+Shift+P → Index extension functions", range: at });
+        }
+      };
+
       const refs = tableRefs(tokens);
       const bound: Bound[] = [];
       for (const r of refs) {
         const t = store.resolveTable(r.parts);
         if (t) bound.push({ table: t, alias: r.alias ?? t.name });
+      }
+
+      const forced = store.forced;
+      store.forced = null;
+      if (forced) {
+        if (forced.kind === "extensions") {
+          for (const name of [...store.extensionNames()].sort()) {
+            const st = store.extState(name);
+            const n = store.functionsOf(name).length;
+            const state = st.loaded ? "loaded" : st.installed ? "installed" : st.known ? "core · not installed" : "community · not installed";
+            add(name, K.Module, sortKey(st.loaded ? 0 : st.installed ? 1 : 2, 0, name), {
+              label: { label: name, description: `${state}${n ? ` · ${n} functions` : ""}` },
+              insertText: "",
+              detail: "⏎ shows this extension's functions",
+              command: { id: "quackpad.namespace", title: "Browse extension", arguments: [name] },
+            });
+          }
+        } else if (forced.kind === "extension") {
+          addExtensionFunctions(forced.name, range);
+        } else if (forced.kind === "tables") {
+          for (const t of c.tables) {
+            add(store.displayName(t), t.kind === "view" ? K.Interface : K.Struct, sortKey(0, 0, t.name), {
+              detail: `${t.kind} ${t.database}.${t.schema}${t.rows != null ? ` · ~${Math.round(t.rows).toLocaleString()} rows` : ""}`,
+              filterText: t.name,
+            });
+          }
+        } else {
+          for (const s of c.settings) add(s, K.Property, sortKey(0, 0, s));
+        }
+        return { suggestions: dedupe(out) };
+      }
+
+      // `hostfs.` — an extension name as the qualifier narrows the list to that
+      // extension and the name is replaced by the function picked.
+      if (ctx.qualifier.length === 1 && dialect === "duckdb") {
+        const ext = ctx.qualifier[0].toLowerCase();
+        const shadowed =
+          bound.some((b) => b.alias.toLowerCase() === ext) ||
+          c.databases.some((d) => d.toLowerCase() === ext) ||
+          c.tables.some((t) => t.schema.toLowerCase() === ext || t.name.toLowerCase() === ext);
+        const qualStart = local - ctx.prefix.length - 1 - ctx.qualifier[0].length;
+        if (!shadowed && store.extensionNames().has(ext) && stmt.slice(qualStart, qualStart + ext.length).toLowerCase() === ext) {
+          const from = model.getPositionAt(region.start + qualStart);
+          const wide = new monaco.Range(from.lineNumber, from.column, position.lineNumber, word.endColumn);
+          addExtensionFunctions(ext, wide, ctx.qualifier[0] + ".");
+          return { suggestions: dedupe(out) };
+        }
       }
 
       if (ctx.afterCast) {
@@ -552,7 +689,10 @@ export function registerCompletion(store: CatalogStore): monaco.IDisposable[] {
         const tableFn = list.some((x) => x.kind === "table" || x.kind === "table_macro");
         const group = wantTables ? (tableFn ? 2 : 6) : tableFn ? 3 : 2;
         const aggBoost = clause === "select" && list.some((x) => x.kind === "aggregate") ? 1 : 0;
-        addFunction(add, K, f.name, list, sortKey(group, aggBoost - (f.extension ? 1 : 0), f.name));
+        // Loaded first, then installed-but-not-loaded, then index-only.
+        const st = f.extension ? store.extState(f.extension) : null;
+        const tier = !st || st.loaded ? 0 : st.installed ? 1 : 2;
+        addFunction(add, K, f.name, list, sortKey(group, aggBoost - tier * 2, f.name), loadEdits(f));
       }
       for (const k of c.keywords) add(matchCase(k, ctx.prefix), K.Keyword, sortKey(7, 0, k), { filterText: k });
       return { suggestions: dedupe(out) };
@@ -604,7 +744,7 @@ export function registerCompletion(store: CatalogStore): monaco.IDisposable[] {
     },
   });
 
-  return [completion, signatures];
+  return [completion, signatures, namespaceCommand];
 
   // ---------- helpers bound to monaco ----------
   function addFunction(
@@ -613,17 +753,24 @@ export function registerCompletion(store: CatalogStore): monaco.IDisposable[] {
     name: string,
     list: FunctionInfo[],
     sort: string,
+    extra: Partial<monaco.languages.CompletionItem> = {},
   ) {
     const f = list[0];
     const takesArgs = list.some((x) => x.params.length || x.param_types.length || x.varargs);
     const sig = signatureLabel(f).label;
+    let description = f.extension ? f.extension : (KIND_LABEL[f.kind] ?? f.kind);
+    if (f.extension) {
+      const st = store.extState(f.extension);
+      if (!st.loaded) description += st.installed ? " · installed" : " · not installed";
+    }
     add(name, Kinds.Function, sort, {
-      label: { label: name, detail: sig.slice(name.length), description: f.extension ? f.extension : (KIND_LABEL[f.kind] ?? f.kind) },
+      label: { label: name, detail: sig.slice(name.length), description },
       insertText: takesArgs ? `${name}($0)` : `${name}()`,
       insertTextRules: Snippet,
       documentation: functionDoc(list),
       command: takesArgs ? { id: "editor.action.triggerParameterHints", title: "Show parameters" } : undefined,
       filterText: name,
+      ...extra,
     });
   }
 }

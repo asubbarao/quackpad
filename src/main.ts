@@ -398,6 +398,12 @@ editor.addAction({ id: "quackpad.startup", label: "Edit startup SQL", keybinding
 editor.addAction({ id: "quackpad.save", label: "Save", keybindings: [KeyMod.CtrlCmd | KeyCode.KeyS], run: () => void (current === "startup" ? saveStartupAndReconnect() : backend.saveText("page", models.page.getValue())) });
 editor.addAction({ id: "quackpad.reconnect", label: "Reconnect (rerun startup SQL)", keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyR], run: () => void reconnect() });
 editor.addAction({ id: "quackpad.refresh", label: "Refresh schema", run: () => void refreshCatalog() });
+store.onForced = () => editor.trigger("quackpad", "editor.action.triggerSuggest", {});
+// Browser tests cannot press Ctrl+L / Ctrl+T (the browser owns those keys), so they run actions by id.
+if (!window.__TAURI_INTERNALS__) (window as unknown as { __quackpad: unknown }).__quackpad = { store, action: (id: string) => editor.getAction(id)?.run() };
+editor.addAction({ id: "quackpad.pickExtension", label: "Browse extensions (then their functions)", keybindings: [KeyMod.WinCtrl | KeyCode.KeyL], run: () => store.force({ kind: "extensions" }) });
+editor.addAction({ id: "quackpad.pickTable", label: "Browse tables and views", keybindings: [KeyMod.WinCtrl | KeyCode.KeyT], run: () => store.force({ kind: "tables" }) });
+editor.addAction({ id: "quackpad.pickSetting", label: "Browse settings and pragmas", keybindings: [KeyMod.WinCtrl | KeyCode.Semicolon], run: () => store.force({ kind: "settings" }) });
 editor.addAction({
   id: "quackpad.format",
   label: "Format SQL (selection or page)",

@@ -53,6 +53,13 @@ pub struct TargetInfo {
     pub kind: String,
 }
 
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct ExtensionInfo {
+    pub name: String,
+    pub installed: bool,
+    pub loaded: bool,
+}
+
 #[derive(Debug, Serialize, Clone, Default)]
 pub struct Catalog {
     /// Where statements run: "local" or the name of an attached remote database.
@@ -68,6 +75,10 @@ pub struct Catalog {
     pub keywords: Vec<String>,
     pub types: Vec<String>,
     pub settings: Vec<String>,
+    /// Every extension the engine knows (all core ones, plus installed
+    /// community ones) with its state; a name missing here is community and
+    /// not installed. In passthrough this is the remote engine's list.
+    pub extensions: Vec<ExtensionInfo>,
     /// Non-fatal problems hit while reading the catalog.
     pub warnings: Vec<String>,
 }
@@ -282,6 +293,25 @@ fn read_duckdb(conn: &Connection, target: &Target, remotes: &[RemoteDb], cat: &m
         Ok(v) => cat.databases = v,
         Err(e) => warn(&mut cat.warnings, "databases", e),
     }
+    match string_rows(
+        conn,
+        target,
+        "SELECT extension_name, installed::VARCHAR, loaded::VARCHAR FROM duckdb_extensions() ORDER BY 1",
+    ) {
+        Ok(rows) => {
+            cat.extensions = rows
+                .into_iter()
+                .filter_map(|r| {
+                    Some(ExtensionInfo {
+                        name: r.first()?.clone()?,
+                        installed: r.get(1)?.as_deref() == Some("true"),
+                        loaded: r.get(2)?.as_deref() == Some("true"),
+                    })
+                })
+                .collect()
+        }
+        Err(e) => warn(&mut cat.warnings, "extensions", e),
+    }
 
     let local = *target == Target::Local;
     let hidden = if local { remotes.iter().map(|r| (r.name.clone(), r.kind.system_schemas())).collect() } else { vec![] };
@@ -490,6 +520,9 @@ mod tests {
         assert_eq!(cat.current_database, "memory");
         assert_eq!(cat.current_schema, "main");
         assert!(cat.databases.contains(&"other".to_string()));
+        let json = cat.extensions.iter().find(|e| e.name == "json").expect("json extension listed");
+        assert!(json.loaded, "json is statically linked, so loaded");
+        assert!(cat.extensions.iter().any(|e| !e.installed), "core extensions that are not installed are listed too");
 
         let people = cat.tables.iter().find(|t| t.name == "people").unwrap();
         assert_eq!(people.schema, "s");

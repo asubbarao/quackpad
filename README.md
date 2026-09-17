@@ -30,9 +30,16 @@ autocomplete that knows your tables, columns and functions.
 - **SELECT shortcuts** (DuckDB): `*`, `COLUMNS(*)`, `COLUMNS('regex')`,
   `COLUMNS(c -> …)`, `* EXCLUDE (…)`, `* REPLACE (…)`, `* RENAME (…)`,
   `* LIKE '…'`, and `alias.*` / `alias.* EXCLUDE (…)`.
-- **Extension functions that are not loaded** are offered too. On first launch
-  Quackpad indexes every core extension plus the community extensions you
-  already have installed (see "Extension index").
+- **Extension functions that are not loaded** are offered too, ranked below
+  loaded ones (loaded › installed › not installed, and the label says which).
+  Picking one from an extension that is not loaded also inserts the
+  `INSTALL …; LOAD …;` line above the statement. On first launch Quackpad
+  indexes every core extension plus the community extensions you already have
+  installed (see "Extension index").
+- **Browse by kind**: type an extension name and a dot (`hostfs.`) to see only
+  that extension's functions — the name is replaced by the function you pick.
+  ⌃L lists extensions (pick one → its functions), ⌃T tables and views,
+  ⌃; settings and pragmas.
 - **Live linting** from DuckDB's own parser and binder: syntax errors (red) and
   unknown tables/columns, wrong function arguments or bad casts (yellow) are
   underlined as you type, with DuckDB's message on hover. Statements are only
@@ -58,6 +65,7 @@ autocomplete that knows your tables, columns and functions.
 | Cmd+, | Edit startup SQL (Cmd+S saves and reconnects, Esc returns) |
 | Cmd+Shift+R | Reconnect (fresh session, reruns startup SQL) |
 | Cmd+Shift+T | Cycle CATALOG (local) / PASSTHROUGH (each attached remote); also: click the badge |
+| ⌃L / ⌃T / ⌃; | Browse extensions (then one extension's functions) / tables and views / settings |
 | Cmd+Shift+P | Command palette (refresh schema, rebuild extension index, …) |
 | Cmd+Shift+Down / Cmd+L | Focus results / back to the editor |
 

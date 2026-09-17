@@ -166,6 +166,69 @@ await test("extension index functions are offered", async () => {
   assert.ok(items.some((i) => i.includes("h3_latlng_to_cell")), items.join("|"));
 });
 
+await test("extension functions are tiered: loaded, installed, not installed", async () => {
+  await page.keyboard.press("Escape");
+  await setText("select h3_c");
+  let items = await suggestions();
+  assert.ok(items.some((i) => i.includes("h3_cell_to_parent") && i.includes("installed")), items.join("|"));
+  await page.keyboard.press("Escape");
+  await setText("select st_ar");
+  items = await suggestions();
+  assert.ok(items.some((i) => i.includes("st_area") && i.includes("not installed")), items.join("|"));
+  // Accepting a not-installed function adds INSTALL + LOAD above the statement
+  // (core: INSTALL x; community: INSTALL x FROM community).
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => /INSTALL spatial; LOAD spatial;/.test((document.querySelector(".monaco-editor .view-lines")?.textContent ?? "").replace(/\u00a0/g, " ")));
+  let text = await page.$eval(".monaco-editor .view-lines", (e) => e.textContent.replace(/\u00a0/g, " "));
+  assert.match(text, /st_area\(/);
+  await page.keyboard.press("Escape");
+  await setText("select pdf_te");
+  await suggestions();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => /INSTALL pdf FROM community; LOAD pdf;/.test((document.querySelector(".monaco-editor .view-lines")?.textContent ?? "").replace(/\u00a0/g, " ")));
+  text = await page.$eval(".monaco-editor .view-lines", (e) => e.textContent.replace(/\u00a0/g, " "));
+  assert.match(text, /pdf_text\(/);
+});
+
+await test("`ext.` narrows to that extension and replaces the name", async () => {
+  await page.keyboard.press("Escape");
+  await setText("select h3.");
+  await page.keyboard.press(SUGGEST);
+  const items = await suggestions();
+  assert.ok(items.every((i) => i.includes("h3_")), items.join("|"));
+  assert.equal(items.length, 2, items.join("|"));
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => /LOAD h3;/.test((document.querySelector(".monaco-editor .view-lines")?.textContent ?? "").replace(/\u00a0/g, " ")));
+  const text = await page.$eval(".monaco-editor .view-lines", (e) => e.textContent.replace(/\u00a0/g, " "));
+  assert.match(text, /select h3_(latlng_to_cell|cell_to_parent)\(/);
+  assert.ok(!/select h3\./.test(text), text);
+});
+
+await test("⌃L browses extensions, then one extension's functions", async () => {
+  await page.keyboard.press("Escape");
+  await setText("select ");
+  await page.evaluate(() => window.__quackpad.action("quackpad.pickExtension"));
+  let items = await suggestions();
+  assert.ok(items.some((i) => i.startsWith("h3")) && items.some((i) => i.startsWith("spatial")), items.join("|"));
+  await page.keyboard.type("spat");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(150);
+  items = await suggestions();
+  assert.ok(items.some((i) => i.includes("st_area")), items.join("|"));
+  assert.ok(!items.some((i) => i.includes("h3_")), items.join("|"));
+  await page.keyboard.press("Escape");
+});
+
+await test("⌃T browses tables", async () => {
+  await page.keyboard.press("Escape");
+  await setText("select ");
+  await page.evaluate(() => window.__quackpad.action("quackpad.pickTable"));
+  const items = await suggestions();
+  assert.ok(items.some((i) => i.includes("events")) && items.some((i) => i.includes("customers")), items.join("|"));
+  assert.ok(!items.some((i) => i.includes("regexp_replace")), items.join("|"));
+  await page.keyboard.press("Escape");
+});
+
 await test("large results are virtualised", async () => {
   await page.keyboard.press("Escape");
   await setText("select many");
