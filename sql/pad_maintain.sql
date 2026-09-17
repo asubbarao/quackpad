@@ -1,14 +1,15 @@
 -- pad_maintain.sql — DuckLake housekeeping for the pad catalog. Run on a
--- schedule on the system duck (cronjob extension, nightly), or by hand.
+-- schedule on the system duck (cronjob extension), or by hand.
 --
--- The pad writes many tiny rows (a run per Cmd+Enter, a version per save).
--- DuckLake inlines those into the catalog instead of writing a parquet file
--- per snapshot; this flushes them to parquet, merges small files, and expires
--- snapshots older than the time-travel window. Expiring a snapshot removes the
--- ability to read the catalog AT that point — it removes no pad rows: every
--- version, run and message is still a row in its table.
+-- Snapshots are kept, all of them. One per logical op is the point: it is the
+-- pad's audit log (author, message, changes) and its time machine, and a
+-- snapshot is catalog rows, not a file. Nothing here expires anything.
 --
--- Window: 30 days. Change the interval in the two calls below together.
+-- What does need tending: the pad writes many tiny rows (a run per Cmd+Enter,
+-- a version per save). DuckLake inlines those into the catalog instead of
+-- writing a parquet file per snapshot; this flushes them to parquet and merges
+-- small files so reads stay fast. Both are safe at any frequency — hourly is
+-- fine, daily is enough.
 
 LOAD ducklake;
 ATTACH IF NOT EXISTS 'ducklake:~/.duck/pad.ducklake' AS pad;
@@ -19,8 +20,6 @@ CALL ducklake_flush_inlined_data('pad');
 COMMIT;
 
 CALL ducklake_merge_adjacent_files('pad');
-CALL ducklake_expire_snapshots('pad', older_than => now() - INTERVAL 30 DAY);
-CALL ducklake_cleanup_old_files('pad', older_than => now() - INTERVAL 30 DAY);
 
 -- what it left behind
 SELECT count(*) AS snapshots, min(snapshot_time) AS oldest, max(snapshot_time) AS newest

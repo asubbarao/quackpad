@@ -17,8 +17,8 @@ ATTACH IF NOT EXISTS 'ducklake:~/.duck/pad.ducklake' AS pad (DATA_PATH '~/.duck/
 -- transaction with an author and a message — one snapshot, not one per
 -- statement. Every writer below does the same: one logical pad operation =
 -- one transaction = one snapshot. Small writes are inlined into the catalog
--- (ducklake_default_data_inlining_row_limit); pad_maintain.sql flushes,
--- merges and expires on a schedule.
+-- (ducklake_default_data_inlining_row_limit); pad_maintain.sql flushes and
+-- merges on a schedule. Snapshots are never expired: they are the audit log.
 BEGIN;
 CALL ducklake_set_commit_message('pad', 'system', 'pad.sql replay');
 

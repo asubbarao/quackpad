@@ -8,6 +8,8 @@
 --     same body need a rep threaded in (V8) or they collapse to one call;
 --   * failures are rows (status, body), never dropped (V7);
 --   * try() around the unwrap so an empty body is NULL, not an exception.
+--   * V10 is the third form: not HTTP but a built command list — one process per row —
+--     for things that are session-global (a model, a LOAD) and so cannot ride loopback.
 -- Verified 2026-09-17 on DuckDB 1.5.5 / quackapi 398d42c.
 
 LOAD quackapi; LOAD http_client; LOAD json; LOAD shellfs; LOAD duck_tails;
@@ -80,4 +82,18 @@ WITH fired AS (SELECT array_agg(sd(format('SELECT {} AS i', i)) ORDER BY i) AS r
 SELECT count(*) AS calls, bool_and((sd_rows(u.r)[1]->>'i')::INT = u.idx - 1) AS aligned
 FROM fired, UNNEST(rs) WITH ORDINALITY AS u(r, idx);
 .timer off
+
+-- V10: process-per-row (closure/server/judge.sql shape). When the per-row thing is
+-- session-global (open_prompt's model, a LOAD, a SET) it cannot be a column even over
+-- loopback; so an inner duckdb PRINTS one env-carrying command per row, bash runs them
+-- in parallel, each writes its own file, the outer query reads them back. No loop written
+-- by hand: the command list is a query result.
+SELECT '--- V10 process-per-row via built commands' AS v;
+SELECT content AS dispatched FROM read_text($$rm -f /tmp/sd_v10_*.json; duckdb -noheader -list -c "
+  COPY (
+    SELECT printf('SD_I=%d duckdb -c \"COPY (SELECT getenv(''SD_I'')::INT AS i, getenv(''SD_I'')::INT * 2 AS dbl) TO ''/tmp/sd_v10_%d.json''\" &', i, i)
+    FROM range(3) t(i)
+    UNION ALL SELECT 'wait'
+  ) TO '/dev/stdout' (FORMAT csv, HEADER false, QUOTE '')" | bash |$$);
+SELECT i, dbl FROM read_json('/tmp/sd_v10_*.json') ORDER BY i;
 SELECT * FROM quackapi_stop(29321);
