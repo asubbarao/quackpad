@@ -44,13 +44,16 @@ Read README.md first for what the app does.
      autocomplete labelled with its extension.
 7. Commit fixes with clear messages and push.
 
-## Driving the app as an agent: the pad
+## The pad
 
-The app's own session serves the pad routes (`sql/pad_routes.sql`) with
-quackapi on `127.0.0.1:9449`; see README. `core/src/pad.rs` brings it up and
-`pad_serves_its_own_routes` tests it end to end over HTTP (skips unless
-`quackapi` and `ducklake` are installed). The old tiny_http control server,
-`agent.json` and `scripts/quackpad` are gone.
+The app opens a **folder**: every .sql file in it is a tab, and the file on disk
+is the page. `core/src/pad.rs` attaches the DuckLake catalog and writes the rows
+that a file cannot hold — which tabs are open, what ran (with the file and line
+range), what was kept. `sql/pad.sql` is the schema, `sql/pad_walkthrough.sql`
+exercises it, `sql/pad_mcp.sql` publishes the read side over duckdb_mcp.
+
+Gone: the quackapi routes, the tiny_http control server, `agent.json`,
+`scripts/quackpad`, and page versioning. A comment is you typing `--` in a file.
 
 ## Design constraints (do not undo)
 
@@ -74,14 +77,12 @@ quackapi on `127.0.0.1:9449`; see README. `core/src/pad.rs` brings it up and
   An ATTACH is what creates the local handle to a server, so wrapping one in
   `quack_query_by_name` attaches it on the far side instead — which is a real
   side effect on someone else's server, not just a no-op.
-- The pad listens on 127.0.0.1 only. `/sql` runs SELECTs only (`query()` refuses
-  anything else) and every write route is one prepared statement; nothing
-  builds SQL from a request.
-- The pad comes up before the person's startup SQL, and a reconnect stops the
-  old listener and detaches the catalog before the new session takes them
-  (`Job::Stop`); a DuckDB-format catalog has one writer.
-- quackapi lowers `memory_limit` to 256MB unless `quackapi_serve` is given one;
-  the app passes `pad_memory_limit` from settings (default 16GB).
+- Only `write_file` writes a person's file, and it writes exactly what the
+  editor holds, write-then-rename. Nothing else touches the folder.
+- The pad comes up before the person's startup SQL, and a reconnect detaches the
+  catalog before the new session takes it (`Job::Stop`); a DuckDB-format
+  DuckLake catalog has one writer, so the app and an MCP server cannot both hold
+  it — that is still an open question, see sql/pad_mcp.sql.
 - Cmd+Enter semantics: selection if any, otherwise the statement at the cursor
   (`statementToRun`: blank line → previous statement). Cmd+A first runs the
   whole page; all statements run in order, the last result is shown, errors

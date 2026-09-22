@@ -62,6 +62,8 @@ async function runKey() {
   await page.waitForFunction(() => !document.body.classList.contains("running"));
   await page.waitForTimeout(50);
 }
+const editorText = () =>
+  page.$eval(".monaco-editor .view-lines", (e) => e.textContent.replace(/\u00a0/g, " "));
 async function suggestions() {
   await page.waitForSelector(".suggest-widget.visible .monaco-list-row", { timeout: 3000 });
   return page.$$eval(".suggest-widget.visible .monaco-list-row", (rows) => rows.map((r) => r.getAttribute("aria-label") ?? r.textContent));
@@ -74,10 +76,6 @@ await page.waitForFunction(() => document.getElementById("status-left").textCont
 await test("loads saved page", async () => {
   const text = await page.$eval(".monaco-editor .view-lines", (e) => e.textContent);
   assert.match(text.replace(/ /g, " "), /select 42 as answer/);
-});
-
-await test("status bar shows the pad port", async () => {
-  await page.waitForFunction(() => document.getElementById("status-right").textContent.includes("pad :9449"), null, { timeout: 5000 });
 });
 
 await test("Cmd+Enter with no selection runs the statement at the cursor", async () => {
@@ -382,6 +380,59 @@ await test("schema sidebar toggles and inserts on double-click", async () => {
   await page.dblclick('.tree-row.column:has-text("event_type")');
   await page.waitForFunction(() =>
     /event_type/.test(document.querySelector(".monaco-editor .view-lines")?.textContent ?? ""));
+});
+
+await test("opening a folder fills the sidebar and a file opens in its own tab", async () => {
+  await page.evaluate(() => window.__quackpad.openFolder("/tmp/reviews"));
+  await page.waitForSelector("#file-list .file");
+  const files = await page.$$eval("#file-list .file", (els) => els.map((e) => e.textContent));
+  assert.deepEqual(files, ["hostfs-read.sql", "hostfs-csv.sql", "sub/bundle.sql"]);
+  await page.click('#file-list .file:has-text("hostfs-csv.sql")');
+  await page.waitForSelector('#tabs .tab.active:has-text("hostfs-csv.sql")');
+  // Scratch is always there, and is never a file.
+  const tabs = await page.$$eval("#tabs .tab", (els) => els.map((e) => e.textContent.replace(/\u00d7$/, "")));
+  assert.deepEqual(tabs, ["Scratch", "hostfs-csv.sql"]);
+  assert.match(await editorText(), /hostfs-csv\.sql/);
+});
+
+await test("editing a file marks the tab dirty and Cmd+S writes it", async () => {
+  await page.click(".monaco-editor .view-lines", { position: { x: 4, y: 4 } });
+  await page.keyboard.insertText("-- delete this, this sucks\n");
+  await page.waitForSelector("#tabs .tab.active.dirty");
+  await page.keyboard.press(`${MOD}+S`);
+  await page.waitForFunction(() => window.__mock.writes.length > 0);
+  const [path] = await page.evaluate(() => window.__mock.writes);
+  assert.equal(path, "/tmp/reviews/hostfs-csv.sql");
+  const text = await page.evaluate((p) => window.__mock.files[p], "/tmp/reviews/hostfs-csv.sql");
+  assert.match(text, /delete this, this sucks/);
+  assert.equal(await page.$("#tabs .tab.active.dirty"), null, "tab still dirty after saving");
+});
+
+await test("a run from a file is recorded against that file", async () => {
+  await setText("select 7 as seven;");
+  await runKey();
+  await page.waitForFunction(() => window.__mock.runs.length > 0);
+  const where = await page.evaluate(() => window.__mock.lastWhere);
+  assert.equal(where.path, "/tmp/reviews/hostfs-csv.sql");
+  assert.equal(typeof where.lineFrom, "number");
+});
+
+await test("switching tabs keeps each file's own text", async () => {
+  await page.evaluate(() => window.__quackpad.openFile("/tmp/reviews/sub/bundle.sql"));
+  await page.waitForSelector('#tabs .tab.active:has-text("bundle.sql")');
+  assert.match(await editorText(), /bundle\.sql/);
+  await page.click('#tabs .tab:has-text("hostfs-csv.sql")');
+  await page.waitForSelector('#tabs .tab.active:has-text("hostfs-csv.sql")');
+  assert.match(await editorText(), /select 7 as seven/);
+});
+
+await test("closing a saved tab leaves the others and never touches the file", async () => {
+  const before = await page.evaluate(() => window.__mock.writes.length);
+  await page.click('#tabs .tab:has-text("bundle.sql") .close');
+  await page.waitForFunction(() =>
+    ![...document.querySelectorAll("#tabs .tab")].some((t) => t.textContent.includes("bundle.sql")));
+  assert.equal(await page.evaluate(() => window.__mock.writes.length), before);
+  assert.equal(await page.evaluate(() => window.__mock.tabs.length), 1);
 });
 
 if (errors.length) {

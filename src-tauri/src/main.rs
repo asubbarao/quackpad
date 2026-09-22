@@ -1,8 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -50,11 +50,8 @@ struct Settings {
     /// "auto" (first Quack-attached database, else local), "local", or a
     /// database name.
     target: String,
-    /// Port the pad routes are served on (loopback). 0 turns the pad off.
-    pad_port: u16,
-    /// DuckDB memory_limit for this session once the pad serves. quackapi
-    /// would otherwise drop it to 256MB.
-    pad_memory_limit: String,
+    /// The folder the pad has open. Every .sql file in it is a tab.
+    folder: Option<String>,
 }
 
 impl Default for Settings {
@@ -64,8 +61,7 @@ impl Default for Settings {
             community_extensions: vec![],
             index_parallelism: 8,
             target: "auto".into(),
-            pad_port: 9449,
-            pad_memory_limit: "16GB".into(),
+            folder: None,
         }
     }
 }
@@ -120,6 +116,19 @@ impl AppState {
             .unwrap_or_default()
     }
 
+    /// Merges one key into settings.json, so a key this build does not know
+    /// about survives being written by one that does.
+    fn set_setting(&self, key: &str, value: serde_json::Value) -> Result<String, String> {
+        let mut settings: serde_json::Value = std::fs::read_to_string(self.path("settings.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        settings[key] = value;
+        let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+        std::fs::write(self.path("settings.json"), &text).map_err(|e| e.to_string())?;
+        Ok(text)
+    }
+
     fn read_or(&self, name: &str, default: &str) -> String {
         std::fs::read_to_string(self.path(name)).unwrap_or_else(|_| default.to_string())
     }
@@ -168,10 +177,9 @@ fn start_session(app: &AppHandle) -> Result<RunResponse, String> {
                                         (None, Some(format!("pad did not start: {}", e.message)))
                                     }
                                     None => match engine.connection().try_clone() {
-                                        Ok(conn) => (
-                                            Some(Pad::new(conn, &cfg.console_id)),
-                                            Some(format!("pad on http://127.0.0.1:{}", cfg.port)),
-                                        ),
+                                        // Nothing to report when it is fine: the
+                                        // status line is for why it is not.
+                                        Ok(conn) => (Some(Pad::new(conn, &who())), None),
                                         Err(e) => (None, Some(format!("pad did not start: {e}"))),
                                     },
                                 }
@@ -243,7 +251,7 @@ fn start_session(app: &AppHandle) -> Result<RunResponse, String> {
     }
 
     let settings = state.settings();
-    let pad_cfg = (settings.pad_port != 0).then(|| pad_config(settings.pad_port, &settings.pad_memory_limit));
+    let pad_cfg = Some(pad_config(settings.folder.clone()));
     let startup = state.read_or("startup.sql", DEFAULT_STARTUP_SQL);
     let (rtx, rrx) = channel();
     tx.send(Job::Startup(pad_cfg, startup, settings.target, rtx)).map_err(|e| e.to_string())?;
@@ -253,81 +261,91 @@ fn start_session(app: &AppHandle) -> Result<RunResponse, String> {
     }
     *state.pad_status.lock().unwrap() = pad_status;
     if let Some(pad) = pad {
-        let page = state.read_or("page.sql", DEFAULT_PAGE);
-        *state.pad.lock().unwrap() = Some(start_pad_thread(app.clone(), pad, page));
+        *state.pad.lock().unwrap() = Some(start_pad_thread(pad));
     }
+    let _ = &app;
     *state.startup_report.lock().unwrap() = Some(report.clone());
     Ok(report)
 }
 
-fn pad_config(port: u16, memory_limit: &str) -> PadConfig {
+/// How this session signs the rows it writes: `human:<user>`, matching the
+/// `claude:<session>` an agent uses.
+fn who() -> String {
+    format!("human:{}", std::env::var("USER").unwrap_or_else(|_| "me".into()))
+}
+
+fn pad_config(folder: Option<String>) -> PadConfig {
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    let user = std::env::var("USER").unwrap_or_else(|_| "me".into());
     let duck = PathBuf::from(&home).join(".duck");
     let _ = std::fs::create_dir_all(&duck);
     PadConfig {
-        port,
-        console_id: format!("human:{user}"),
-        owner: user,
         catalog_path: duck.join("pad.ducklake").display().to_string(),
         data_path: format!("{}/", duck.join("pad_data").display()),
-        memory_limit: memory_limit.to_string(),
+        folder,
     }
 }
 
 
+/// Everything the app tells the pad about. All of it is a row; none of it is a
+/// file, because the files are on disk and the pad reads them there.
 enum PadJob {
-    Save(String),
-    Run(String, RunResponse),
+    OpenFolder(String),
+    OpenTab { path: String, folder: String },
+    CloseTab(String),
+    Cursor { path: String, line: i32, col: i32 },
+    Run { path: Option<String>, line_from: Option<i32>, line_to: Option<i32>, sql: String, resp: RunResponse },
+    Keep { path: Option<String>, sql: String, note: String },
 }
 
-/// Owns the pad connection. Saves the page, records runs, and once a second
-/// looks for a newer version written by someone else (an agent, through the
-/// routes) and hands it to the editor.
-fn start_pad_thread(app: AppHandle, pad: Pad, file_page: String) -> Sender<PadJob> {
+/// Owns the pad connection on its own thread, so a long query in the editor
+/// never blocks a tab from being recorded, and a slow catalog write never
+/// blocks the editor.
+fn start_pad_thread(pad: Pad) -> Sender<PadJob> {
     let (tx, rx) = channel::<PadJob>();
     std::thread::Builder::new()
         .name("pad".into())
         .spawn(move || {
-            let (mut version, mut text) = match pad.latest() {
-                Ok(Some(v)) => {
-                    if v.page != file_page {
-                        let _ = app.emit("page-replaced", v.page.clone());
-                    }
-                    (v.version, v.page)
-                }
-                _ => (pad.save(&file_page, "edit").unwrap_or(0), file_page),
-            };
-            loop {
-                match rx.recv_timeout(Duration::from_secs(1)) {
-                    Ok(PadJob::Save(page)) => {
-                        if page != text {
-                            match pad.save(&page, "edit") {
-                                Ok(v) => {
-                                    version = v;
-                                    text = page;
-                                }
-                                Err(e) => eprintln!("quackpad: pad save failed: {e}"),
-                            }
+            // The run most recently recorded, so Ctrl+S can tie a kept
+            // statement to the run that proved it.
+            let mut last_run: Option<String> = None;
+            fn say(what: &str, e: impl std::fmt::Display) {
+                eprintln!("quackpad: pad {what} failed: {e}");
+            }
+            while let Ok(job) = rx.recv() {
+                match job {
+                    PadJob::OpenFolder(f) => {
+                        if let Err(e) = pad.open_folder(&f) {
+                            say("open folder", e);
                         }
                     }
-                    Ok(PadJob::Run(sql, resp)) => {
-                        if let Err(e) = pad.record_run(version, &sql, &resp) {
-                            eprintln!("quackpad: pad run not recorded: {e}");
+                    PadJob::OpenTab { path, folder } => {
+                        if let Err(e) = pad.open_tab(&path, &folder) {
+                            say("open tab", e);
                         }
                     }
-                    Err(RecvTimeoutError::Timeout) => {
-                        if let Ok(Some(v)) = pad.latest() {
-                            if v.version > version {
-                                version = v.version;
-                                if v.saved_by != pad.console() && v.page != text {
-                                    text = v.page.clone();
-                                    let _ = app.emit("page-replaced", v.page);
-                                }
-                            }
+                    PadJob::CloseTab(path) => {
+                        if let Err(e) = pad.close_tab(&path) {
+                            say("close tab", e);
                         }
                     }
-                    Err(RecvTimeoutError::Disconnected) => break,
+                    PadJob::Cursor { path, line, col } => {
+                        if let Err(e) = pad.set_cursor(&path, line, col) {
+                            say("cursor", e);
+                        }
+                    }
+                    PadJob::Run { path, line_from, line_to, sql, resp } => {
+                        match pad.record_run(path.as_deref(), line_from, line_to, &sql, &resp) {
+                            Ok(id) => last_run = Some(id),
+                            Err(e) => say("run", e),
+                        }
+                    }
+                    PadJob::Keep { path, sql, note } => {
+                        if let Err(e) =
+                            pad.keep(path.as_deref(), last_run.as_deref(), &sql, &note, "[]")
+                        {
+                            say("keep", e);
+                        }
+                    }
                 }
             }
         })
@@ -347,7 +365,13 @@ fn pad_status(state: State<'_, AppState>) -> Option<String> {
 }
 
 #[tauri::command]
-async fn run_sql(state: State<'_, AppState>, sql: String) -> Result<RunResponse, String> {
+async fn run_sql(
+    state: State<'_, AppState>,
+    sql: String,
+    path: Option<String>,
+    line_from: Option<i32>,
+    line_to: Option<i32>,
+) -> Result<RunResponse, String> {
     let jobs = state.jobs()?;
     let limit = state.settings().row_limit;
     let (tx, rx) = channel();
@@ -355,7 +379,7 @@ async fn run_sql(state: State<'_, AppState>, sql: String) -> Result<RunResponse,
     let resp = tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|_| "session ended".to_string()))
         .await
         .map_err(|e| e.to_string())??;
-    pad_send(&state, PadJob::Run(sql, resp.clone()));
+    pad_send(&state, PadJob::Run { path, line_from, line_to, sql, resp: resp.clone() });
     Ok(resp)
 }
 
@@ -454,9 +478,6 @@ fn save_text(state: State<'_, AppState>, name: String, text: String) -> Result<(
         "startup" => "startup.sql",
         _ => return Err(format!("unknown file {name}")),
     };
-    if name == "page" {
-        pad_send(&state, PadJob::Save(text.clone()));
-    }
     write_text_file(&state, file, &text)
 }
 
@@ -465,6 +486,119 @@ fn write_text_file(state: &AppState, file: &str, text: &str) -> Result<(), Strin
     let tmp = state.path(&format!("{file}.tmp"));
     std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, state.path(file)).map_err(|e| e.to_string())
+}
+
+/// One .sql file in the open folder.
+#[derive(Serialize)]
+struct FileEntry {
+    /// Absolute path: what every other command and every pad row uses as the key.
+    path: String,
+    /// What the tab is labelled with.
+    name: String,
+    /// Path relative to the folder, so the tree can nest without re-deriving it.
+    rel: String,
+    size: u64,
+}
+
+/// Directories that are never someone's SQL: walking into them is how a folder
+/// of nine files turns into a tree of nine thousand.
+const SKIP_DIRS: [&str; 8] =
+    [".git", "node_modules", ".venv", "target", "dist", "__pycache__", ".mypy_cache", ".next"];
+
+fn walk_sql(dir: &Path, root: &Path, out: &mut Vec<FileEntry>, depth: usize) {
+    if depth > 12 || out.len() > 5_000 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') && name != "." {
+            continue;
+        }
+        if path.is_dir() {
+            if !SKIP_DIRS.contains(&name.as_str()) {
+                walk_sql(&path, root, out, depth + 1);
+            }
+        } else if path.extension().is_some_and(|e| e == "sql") {
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            let rel = path.strip_prefix(root).unwrap_or(&path).display().to_string();
+            out.push(FileEntry { path: path.display().to_string(), name, rel, size });
+        }
+    }
+}
+
+/// Opens a folder: every .sql file in it becomes something you can put in a tab.
+/// Also points the pad's own `pad.files` view at it, so anything reading the
+/// catalog is looking at the same folder you are.
+#[tauri::command]
+fn open_folder(state: State<'_, AppState>, path: String) -> Result<Vec<FileEntry>, String> {
+    let root = PathBuf::from(shellexpand_home(&path));
+    if !root.is_dir() {
+        return Err(format!("{} is not a folder", root.display()));
+    }
+    let mut out = Vec::new();
+    walk_sql(&root, &root, &mut out, 0);
+    out.sort_by(|a, b| a.rel.cmp(&b.rel));
+    let folder = root.display().to_string();
+    pad_send(&state, PadJob::OpenFolder(folder.clone()));
+    state.set_setting("folder", serde_json::Value::String(folder))?;
+    Ok(out)
+}
+
+/// The folder open at the moment, if any — so the app reopens where you left off.
+#[tauri::command]
+fn current_folder(state: State<'_, AppState>) -> Option<String> {
+    state.settings().folder
+}
+
+#[tauri::command]
+fn read_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Write-then-rename, so a crash mid-save never leaves a truncated file. This is
+/// the only thing that writes a person's file, and it writes exactly what the
+/// editor holds.
+#[tauri::command]
+fn write_file(path: String, text: String) -> Result<(), String> {
+    let target = PathBuf::from(&path);
+    let tmp = target.with_extension("sql.tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("{path}: {e}"))?;
+    std::fs::rename(&tmp, &target).map_err(|e| format!("{path}: {e}"))
+}
+
+/// A tab was opened, closed, or the cursor moved. Fire and forget: the pad rows
+/// are a record, and nothing in the editor waits on them.
+#[tauri::command]
+fn tab_opened(state: State<'_, AppState>, path: String, folder: String) {
+    pad_send(&state, PadJob::OpenTab { path, folder });
+}
+
+#[tauri::command]
+fn tab_closed(state: State<'_, AppState>, path: String) {
+    pad_send(&state, PadJob::CloseTab(path));
+}
+
+#[tauri::command]
+fn tab_cursor(state: State<'_, AppState>, path: String, line: i32, col: i32) {
+    pad_send(&state, PadJob::Cursor { path, line, col });
+}
+
+/// Ctrl+S on a statement: keep it, tied to the run that proved it.
+#[tauri::command]
+fn keep_query(state: State<'_, AppState>, path: Option<String>, sql: String, note: String) {
+    pad_send(&state, PadJob::Keep { path, sql, note });
+}
+
+fn shellexpand_home(p: &str) -> String {
+    match p.strip_prefix("~/") {
+        Some(rest) => match std::env::var("HOME") {
+            Ok(home) => format!("{home}/{rest}"),
+            Err(_) => p.to_string(),
+        },
+        None => p.to_string(),
+    }
 }
 
 #[derive(Serialize)]
@@ -630,7 +764,15 @@ fn main() {
             save_text,
             app_info,
             get_ext_index,
-            rebuild_ext_index
+            rebuild_ext_index,
+            open_folder,
+            current_folder,
+            read_file,
+            write_file,
+            tab_opened,
+            tab_closed,
+            tab_cursor,
+            keep_query
         ])
         .run(tauri::generate_context!())
         .expect("error while running Quackpad");
