@@ -4,3 +4,9 @@ target/
 src-tauri/gen/
 tests/*.png
 *.tmp.mjs
+
+integrations/system_mcp/.review/
+
+__pycache__/
+
+*.pyc

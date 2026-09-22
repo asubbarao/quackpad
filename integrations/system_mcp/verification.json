@@ -1,0 +1,4289 @@
+{
+  "date": "2026-09-22",
+  "installed": false,
+  "duckdb": "v1.5.5",
+  "platform": "osx_arm64",
+  "mcp_sdk": "2.2.0",
+  "artifacts": [
+    {
+      "extension_name": "agent_data",
+      "installed_reference_version": "ca2c0b8",
+      "sha256": "c622b75edb3b88b4f41d754e1af4fc722f088f036115bf1f934f2117a042466f"
+    },
+    {
+      "extension_name": "duck_tails",
+      "installed_reference_version": "742af7b",
+      "sha256": "e3cf5308078407967d4313e075e11dff548bba44deaa4b4c3cc2b5d37f4d2154"
+    },
+    {
+      "extension_name": "duckdb_mcp",
+      "installed_reference_version": "a6b8648",
+      "sha256": "411a921bf0ecf742ae258e9c36ba6fd2bc72a333cd7d4ab443d122d0c500db02"
+    },
+    {
+      "extension_name": "ducklake",
+      "installed_reference_version": "d8a1881e",
+      "sha256": "1b72fc42164dbf21948e5a912cefc383b24071852f9e70209874ebd0a73b7caa"
+    },
+    {
+      "extension_name": "fts",
+      "installed_reference_version": "6814ec9",
+      "sha256": "11b2be6278306c44bc2af7fd9c0fd6c4f0762a8235cbfa6208433ff33cd3db53"
+    },
+    {
+      "extension_name": "hostfs",
+      "installed_reference_version": "29017b2",
+      "sha256": "969f51ea54ca5679ab1b9144065cc740d1af72660ae1c71e7935f2e865a38e2e"
+    },
+    {
+      "extension_name": "http_client",
+      "installed_reference_version": "9e57133",
+      "sha256": "f2dbf7b0b81f60502216c02adefb3d54a0d4e2dbf5e908f6c20cf7cbc6fbe10b"
+    },
+    {
+      "extension_name": "markdown",
+      "installed_reference_version": "2ba1321",
+      "sha256": "a423492cf33741f4bea0c9ee4088f7eda1aeaeb7846e989be16f373d3fe56a8a"
+    },
+    {
+      "extension_name": "quack",
+      "installed_reference_version": "c154811",
+      "sha256": "80ef881b569105f8a0733a4b41298b7219e074ca8637880261fc1ac1e42a9f28"
+    },
+    {
+      "extension_name": "quackapi",
+      "installed_reference_version": "398d42c",
+      "sha256": "4c33653fec1913832a2af3d22ee4f5e71a7dbbe9641fa68c1016d6d59a97dcb6"
+    },
+    {
+      "extension_name": "read_lines",
+      "installed_reference_version": "2426d08",
+      "sha256": "d16b9a1a03bfbd157d576b5989c7d91bc33c9638d8a0d00a5d99529b8143613c"
+    },
+    {
+      "extension_name": "shellfs",
+      "installed_reference_version": "4f724fc",
+      "sha256": "a3917c788738c8b774f0b368cdfb3a17d982bd98952721793ff0034a2ab7da74"
+    },
+    {
+      "extension_name": "vss",
+      "installed_reference_version": "b833341",
+      "sha256": "0d2643871203c4aa07649f5aa4ed8fc7fe8f2b3a6761bc9c6f1160e97cbe7685"
+    },
+    {
+      "extension_name": "webbed",
+      "installed_reference_version": "73189d2",
+      "sha256": "99cb5eaf1b372aec3f1e5f404f30d76736dd5b2a1126d058b6ab6829b4157f69"
+    },
+    {
+      "extension_name": "yaml",
+      "installed_reference_version": "40f5f94",
+      "sha256": "7532493c8f6606672105e1521074303b0602a032c8bab37297551e98f9a1c847"
+    }
+  ],
+  "reviewed_files": {
+    "README.md": "a152fd3e96b13da318553fc27d4caf305ad9f2b179e0394992453d9ace4a7509",
+    "declarative_discover.sql": "b89b38ba4e64b00539bf05de085bdd5c0521fa70fc8d54ad75c748c4592b8baf",
+    "declarative_ls.sql": "19a147520068ed4fa588b0c4197b450c70b89afaab832ace1df25fb56289adda",
+    "declarative_pipeline.sql": "991f95d203542ad3c17568760453e153d0e26671407a1ef9f4239279658d8d1e",
+    "export_user_messages.sql": "60805d03e7afbb128a2bde0808bdfc4763d8585431ec00da56853ab6c9fc905a",
+    "patches/agent_data-default-providers.patch": "6be465cc6e851fcd01fb1575ada2f5afb6e2d4b303bfb6fb57e2de56a10274ea",
+    "patches/duckdb_mcp-native.patch": "0129e6eeb56a9d0a523e30759e5ad0d01051a7bd4b019dd76361ecd62987039f",
+    "setup.sql": "aecc7f0a7beb6f7a8b25dee2740ced3f9010d226665e3b41f4174959a2915dfa",
+    "skills/self-dispatch/SKILL.md": "e03ee8c73f2715585e26560a7a705275bd38526d8c3853de4ce79b8b66230ed4",
+    "user_messages_by_hour.sql": "b46bc89d244b61851dfb9fe8d09db561cb2dceaf83fa2adcf6f49d6b66fbf342",
+    "verify.py": "5b5192081dbb882d57f3230c57a49172f91d46929ef6c75fbd88a829fe9f1b7f"
+  },
+  "native_source": {
+    "base_commit": "402711e533d4e18c7e32fadd1610e1d78eeccd02",
+    "changed": [
+      {
+        "path": "src/duckdb_mcp_extension.cpp",
+        "sha256": "0cac315c0689e089fca043753119382c6519cb713fb35a6450a594970b7afce4"
+      },
+      {
+        "path": "src/include/duckdb_mcp_config.hpp",
+        "sha256": "8cb651cc7ab320572681eb881a621580e3a3c9dd3bf0997f33f5cf90b01e034f"
+      },
+      {
+        "path": "src/include/server/mcp_server.hpp",
+        "sha256": "31fef4596ff5a1a374712dbce4d2ea425b23ab79dc8b7e3fa199819ea15b288d"
+      },
+      {
+        "path": "src/include/server/tool_handlers.hpp",
+        "sha256": "7981d0e25924ef88c82dcac56e326b84d40237f82c4af0988e61ba781b1d27ea"
+      },
+      {
+        "path": "src/json_utils.cpp",
+        "sha256": "3ef247e8bb91c9f62134f928cc52db056353b85e1de9992aa8509c61965fe89b"
+      },
+      {
+        "path": "src/protocol/mcp_message.cpp",
+        "sha256": "c713bb18c1df48bc8a9170de0ac16836283ef1b328086d0477b0c82c468bf276"
+      },
+      {
+        "path": "src/result_formatter.cpp",
+        "sha256": "91907503a3a6728e68611dcdf08466113ff159c7bc4affc0379b30a32ada4fb9"
+      },
+      {
+        "path": "src/server/http_server_transport.cpp",
+        "sha256": "3b3fcac278c1965bd966e27c81d2af2bdc0ba25654cb5877bd76a1e9167e558c"
+      },
+      {
+        "path": "src/server/mcp_server.cpp",
+        "sha256": "520d0c95ee868a85878f4621b48f18612937ce475c487456ee8c466eea96e14f"
+      },
+      {
+        "path": "src/server/tool_handlers.cpp",
+        "sha256": "311bfd47e6d2de5af351f0a7e96f36bff49e5b43eb0f612cb62ffc8e93f30c5d"
+      }
+    ]
+  },
+  "checks": [
+    {
+      "check": "running native artifact equals reviewed build",
+      "ok": true,
+      "evidence": [
+        {
+          "extension_name": "duckdb_mcp",
+          "extension_version": "",
+          "install_path": "/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/extensions/v1.5.5/osx_arm64/duckdb_mcp.duckdb_extension",
+          "loaded": true
+        }
+      ]
+    },
+    {
+      "check": "actual MCP SDK initialize/list/call",
+      "ok": true,
+      "evidence": {
+        "protocol": "2025-11-25",
+        "answer": [
+          {
+            "sdk_answer": 42
+          }
+        ],
+        "resources": [
+          "duckstack://self-dispatch/SKILL.md",
+          "duckstack://self-dispatch/declarative_discover.sql",
+          "duckstack://self-dispatch/declarative_ls.sql",
+          "duckstack://self-dispatch/declarative_pipeline.sql"
+        ],
+        "prompt": "self-dispatch",
+        "executed_resource_receipts": [
+          {
+            "stage": "child",
+            "input_key": "/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/docs",
+            "sql": "SELECT path, is_dir(path) AS is_dir, is_file(path) AS is_file, file_extension(path) AS extension, CASE WHEN is_file(path) THEN file_size(path) END AS bytes, file_last_modified(path) AS modified FROM ls('/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/docs') WHERE NOT list_has_any(parse_path(path), ['node_modules','.git','__pycache__','.venv','dist','build'])",
+            "status": 200,
+            "body": "[{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/docs/settings.yaml\",\"is_dir\":false,\"is_file\":true,\"extension\":\".yaml\",\"bytes\":28,\"modified\":\"2026-09-22 18:35:38\"},{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/docs/readme.md\",\"is_dir\":false,\"is_file\":true,\"extension\":\".md\",\"bytes\":26,\"modified\":\"2026-09-22 18:35:38\"}]",
+            "raw_response": {
+              "status": 200,
+              "reason": "OK",
+              "body": "[{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/docs/settings.yaml\",\"is_dir\":false,\"is_file\":true,\"extension\":\".yaml\",\"bytes\":28,\"modified\":\"2026-09-22 18:35:38\"},{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/docs/readme.md\",\"is_dir\":false,\"is_file\":true,\"extension\":\".md\",\"bytes\":26,\"modified\":\"2026-09-22 18:35:38\"}]"
+            }
+          },
+          {
+            "stage": "root",
+            "input_key": "/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures",
+            "sql": "SELECT path, is_dir(path) AS is_dir, is_file(path) AS is_file, file_extension(path) AS extension, CASE WHEN is_file(path) THEN file_size(path) END AS bytes, file_last_modified(path) AS modified FROM ls('/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures') WHERE NOT list_has_any(parse_path(path), ['node_modules','.git','__pycache__','.venv','dist','build'])",
+            "status": 200,
+            "body": "[{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/broken.json\",\"is_dir\":false,\"is_file\":true,\"extension\":\".json\",\"bytes\":17,\"modified\":\"2026-09-22 18:35:38\"},{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/docs\",\"is_dir\":true,\"is_file\":false,\"extension\":\"\",\"bytes\":null,\"modified\":\"2026-09-22 18:35:38\"},{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/data.csv\",\"is_dir\":false,\"is_file\":true,\"extension\":\".csv\",\"bytes\":19,\"modified\":\"2026-09-22 18:35:38\"},{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/data.json\",\"is_dir\":false,\"is_file\":true,\"extension\":\".json\",\"bytes\":23,\"modified\":\"2026-09-22 18:35:38\"},{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/top.txt\",\"is_dir\":false,\"is_file\":true,\"extension\":\".txt\",\"bytes\":12,\"modified\":\"2026-09-22 18:35:38\"},{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/quote's.txt\",\"is_dir\":false,\"is_file\":true,\"extension\":\".txt\",\"bytes\":16,\"modified\":\"2026-09-22 18:35:38\"}]",
+            "raw_response": {
+              "status": 200,
+              "reason": "OK",
+              "body": "[{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/broken.json\",\"is_dir\":false,\"is_file\":true,\"extension\":\".json\",\"bytes\":17,\"modified\":\"2026-09-22 18:35:38\"},{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/docs\",\"is_dir\":true,\"is_file\":false,\"extension\":\"\",\"bytes\":null,\"modified\":\"2026-09-22 18:35:38\"},{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/data.csv\",\"is_dir\":false,\"is_file\":true,\"extension\":\".csv\",\"bytes\":19,\"modified\":\"2026-09-22 18:35:38\"},{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/data.json\",\"is_dir\":false,\"is_file\":true,\"extension\":\".json\",\"bytes\":23,\"modified\":\"2026-09-22 18:35:38\"},{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/top.txt\",\"is_dir\":false,\"is_file\":true,\"extension\":\".txt\",\"bytes\":12,\"modified\":\"2026-09-22 18:35:38\"},{\"path\":\"/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/quote's.txt\",\"is_dir\":false,\"is_file\":true,\"extension\":\".txt\",\"bytes\":16,\"modified\":\"2026-09-22 18:35:38\"}]"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "check": "plain read",
+      "ok": true,
+      "evidence": [
+        {
+          "answer": 42
+        }
+      ]
+    },
+    {
+      "check": "outer default limit",
+      "ok": true,
+      "evidence": [
+        {
+          "n": 0
+        },
+        {
+          "n": 1
+        },
+        {
+          "n": 2
+        },
+        {
+          "n": 3
+        },
+        {
+          "n": 4
+        },
+        {
+          "n": 5
+        },
+        {
+          "n": 6
+        },
+        {
+          "n": 7
+        },
+        {
+          "n": 8
+        },
+        {
+          "n": 9
+        },
+        {
+          "n": 10
+        },
+        {
+          "n": 11
+        },
+        {
+          "n": 12
+        },
+        {
+          "n": 13
+        },
+        {
+          "n": 14
+        },
+        {
+          "n": 15
+        },
+        {
+          "n": 16
+        },
+        {
+          "n": 17
+        },
+        {
+          "n": 18
+        },
+        {
+          "n": 19
+        },
+        {
+          "n": 20
+        },
+        {
+          "n": 21
+        },
+        {
+          "n": 22
+        },
+        {
+          "n": 23
+        },
+        {
+          "n": 24
+        },
+        {
+          "n": 25
+        },
+        {
+          "n": 26
+        },
+        {
+          "n": 27
+        },
+        {
+          "n": 28
+        },
+        {
+          "n": 29
+        },
+        {
+          "n": 30
+        },
+        {
+          "n": 31
+        },
+        {
+          "n": 32
+        },
+        {
+          "n": 33
+        },
+        {
+          "n": 34
+        },
+        {
+          "n": 35
+        },
+        {
+          "n": 36
+        },
+        {
+          "n": 37
+        },
+        {
+          "n": 38
+        },
+        {
+          "n": 39
+        },
+        {
+          "n": 40
+        },
+        {
+          "n": 41
+        },
+        {
+          "n": 42
+        },
+        {
+          "n": 43
+        },
+        {
+          "n": 44
+        },
+        {
+          "n": 45
+        },
+        {
+          "n": 46
+        },
+        {
+          "n": 47
+        },
+        {
+          "n": 48
+        },
+        {
+          "n": 49
+        },
+        {
+          "n": 50
+        },
+        {
+          "n": 51
+        },
+        {
+          "n": 52
+        },
+        {
+          "n": 53
+        },
+        {
+          "n": 54
+        },
+        {
+          "n": 55
+        },
+        {
+          "n": 56
+        },
+        {
+          "n": 57
+        },
+        {
+          "n": 58
+        },
+        {
+          "n": 59
+        },
+        {
+          "n": 60
+        },
+        {
+          "n": 61
+        },
+        {
+          "n": 62
+        },
+        {
+          "n": 63
+        },
+        {
+          "n": 64
+        },
+        {
+          "n": 65
+        },
+        {
+          "n": 66
+        },
+        {
+          "n": 67
+        },
+        {
+          "n": 68
+        },
+        {
+          "n": 69
+        },
+        {
+          "n": 70
+        },
+        {
+          "n": 71
+        },
+        {
+          "n": 72
+        },
+        {
+          "n": 73
+        },
+        {
+          "n": 74
+        },
+        {
+          "n": 75
+        },
+        {
+          "n": 76
+        },
+        {
+          "n": 77
+        },
+        {
+          "n": 78
+        },
+        {
+          "n": 79
+        },
+        {
+          "n": 80
+        },
+        {
+          "n": 81
+        },
+        {
+          "n": 82
+        },
+        {
+          "n": 83
+        },
+        {
+          "n": 84
+        },
+        {
+          "n": 85
+        },
+        {
+          "n": 86
+        },
+        {
+          "n": 87
+        },
+        {
+          "n": 88
+        },
+        {
+          "n": 89
+        },
+        {
+          "n": 90
+        },
+        {
+          "n": 91
+        },
+        {
+          "n": 92
+        },
+        {
+          "n": 93
+        },
+        {
+          "n": 94
+        },
+        {
+          "n": 95
+        },
+        {
+          "n": 96
+        },
+        {
+          "n": 97
+        },
+        {
+          "n": 98
+        },
+        {
+          "n": 99
+        }
+      ]
+    },
+    {
+      "check": "explicit limit preserved",
+      "ok": true,
+      "evidence": [
+        {
+          "n": 0
+        },
+        {
+          "n": 1
+        },
+        {
+          "n": 2
+        },
+        {
+          "n": 3
+        },
+        {
+          "n": 4
+        },
+        {
+          "n": 5
+        },
+        {
+          "n": 6
+        },
+        {
+          "n": 7
+        },
+        {
+          "n": 8
+        },
+        {
+          "n": 9
+        },
+        {
+          "n": 10
+        },
+        {
+          "n": 11
+        },
+        {
+          "n": 12
+        },
+        {
+          "n": 13
+        },
+        {
+          "n": 14
+        },
+        {
+          "n": 15
+        },
+        {
+          "n": 16
+        },
+        {
+          "n": 17
+        },
+        {
+          "n": 18
+        },
+        {
+          "n": 19
+        },
+        {
+          "n": 20
+        },
+        {
+          "n": 21
+        },
+        {
+          "n": 22
+        },
+        {
+          "n": 23
+        },
+        {
+          "n": 24
+        },
+        {
+          "n": 25
+        },
+        {
+          "n": 26
+        },
+        {
+          "n": 27
+        },
+        {
+          "n": 28
+        },
+        {
+          "n": 29
+        },
+        {
+          "n": 30
+        },
+        {
+          "n": 31
+        },
+        {
+          "n": 32
+        },
+        {
+          "n": 33
+        },
+        {
+          "n": 34
+        },
+        {
+          "n": 35
+        },
+        {
+          "n": 36
+        },
+        {
+          "n": 37
+        },
+        {
+          "n": 38
+        },
+        {
+          "n": 39
+        },
+        {
+          "n": 40
+        },
+        {
+          "n": 41
+        },
+        {
+          "n": 42
+        },
+        {
+          "n": 43
+        },
+        {
+          "n": 44
+        },
+        {
+          "n": 45
+        },
+        {
+          "n": 46
+        },
+        {
+          "n": 47
+        },
+        {
+          "n": 48
+        },
+        {
+          "n": 49
+        },
+        {
+          "n": 50
+        },
+        {
+          "n": 51
+        },
+        {
+          "n": 52
+        },
+        {
+          "n": 53
+        },
+        {
+          "n": 54
+        },
+        {
+          "n": 55
+        },
+        {
+          "n": 56
+        },
+        {
+          "n": 57
+        },
+        {
+          "n": 58
+        },
+        {
+          "n": 59
+        },
+        {
+          "n": 60
+        },
+        {
+          "n": 61
+        },
+        {
+          "n": 62
+        },
+        {
+          "n": 63
+        },
+        {
+          "n": 64
+        },
+        {
+          "n": 65
+        },
+        {
+          "n": 66
+        },
+        {
+          "n": 67
+        },
+        {
+          "n": 68
+        },
+        {
+          "n": 69
+        },
+        {
+          "n": 70
+        },
+        {
+          "n": 71
+        },
+        {
+          "n": 72
+        },
+        {
+          "n": 73
+        },
+        {
+          "n": 74
+        },
+        {
+          "n": 75
+        },
+        {
+          "n": 76
+        },
+        {
+          "n": 77
+        },
+        {
+          "n": 78
+        },
+        {
+          "n": 79
+        },
+        {
+          "n": 80
+        },
+        {
+          "n": 81
+        },
+        {
+          "n": 82
+        },
+        {
+          "n": 83
+        },
+        {
+          "n": 84
+        },
+        {
+          "n": 85
+        },
+        {
+          "n": 86
+        },
+        {
+          "n": 87
+        },
+        {
+          "n": 88
+        },
+        {
+          "n": 89
+        },
+        {
+          "n": 90
+        },
+        {
+          "n": 91
+        },
+        {
+          "n": 92
+        },
+        {
+          "n": 93
+        },
+        {
+          "n": 94
+        },
+        {
+          "n": 95
+        },
+        {
+          "n": 96
+        },
+        {
+          "n": 97
+        },
+        {
+          "n": 98
+        },
+        {
+          "n": 99
+        },
+        {
+          "n": 100
+        },
+        {
+          "n": 101
+        },
+        {
+          "n": 102
+        }
+      ]
+    },
+    {
+      "check": "LIMIT 0 preserved",
+      "ok": true,
+      "evidence": []
+    },
+    {
+      "check": "implicit cap is disclosed",
+      "ok": true,
+      "evidence": {
+        "applied_limit": 100,
+        "raw_tool_result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "{\"rows\":[{\"n\":0},{\"n\":1},{\"n\":2},{\"n\":3},{\"n\":4},{\"n\":5},{\"n\":6},{\"n\":7},{\"n\":8},{\"n\":9},{\"n\":10},{\"n\":11},{\"n\":12},{\"n\":13},{\"n\":14},{\"n\":15},{\"n\":16},{\"n\":17},{\"n\":18},{\"n\":19},{\"n\":20},{\"n\":21},{\"n\":22},{\"n\":23},{\"n\":24},{\"n\":25},{\"n\":26},{\"n\":27},{\"n\":28},{\"n\":29},{\"n\":30},{\"n\":31},{\"n\":32},{\"n\":33},{\"n\":34},{\"n\":35},{\"n\":36},{\"n\":37},{\"n\":38},{\"n\":39},{\"n\":40},{\"n\":41},{\"n\":42},{\"n\":43},{\"n\":44},{\"n\":45},{\"n\":46},{\"n\":47},{\"n\":48},{\"n\":49},{\"n\":50},{\"n\":51},{\"n\":52},{\"n\":53},{\"n\":54},{\"n\":55},{\"n\":56},{\"n\":57},{\"n\":58},{\"n\":59},{\"n\":60},{\"n\":61},{\"n\":62},{\"n\":63},{\"n\":64},{\"n\":65},{\"n\":66},{\"n\":67},{\"n\":68},{\"n\":69},{\"n\":70},{\"n\":71},{\"n\":72},{\"n\":73},{\"n\":74},{\"n\":75},{\"n\":76},{\"n\":77},{\"n\":78},{\"n\":79},{\"n\":80},{\"n\":81},{\"n\":82},{\"n\":83},{\"n\":84},{\"n\":85},{\"n\":86},{\"n\":87},{\"n\":88},{\"n\":89},{\"n\":90},{\"n\":91},{\"n\":92},{\"n\":93},{\"n\":94},{\"n\":95},{\"n\":96},{\"n\":97},{\"n\":98},{\"n\":99}],\"applied_limit\":100}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "check": "explicit limit is not reported as implicit",
+      "ok": true,
+      "evidence": {
+        "applied_limit": null,
+        "raw_tool_result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "[{\"n\":0},{\"n\":1},{\"n\":2},{\"n\":3},{\"n\":4},{\"n\":5},{\"n\":6},{\"n\":7},{\"n\":8},{\"n\":9},{\"n\":10},{\"n\":11},{\"n\":12},{\"n\":13},{\"n\":14},{\"n\":15},{\"n\":16},{\"n\":17},{\"n\":18},{\"n\":19},{\"n\":20},{\"n\":21},{\"n\":22},{\"n\":23},{\"n\":24},{\"n\":25},{\"n\":26},{\"n\":27},{\"n\":28},{\"n\":29},{\"n\":30},{\"n\":31},{\"n\":32},{\"n\":33},{\"n\":34},{\"n\":35},{\"n\":36},{\"n\":37},{\"n\":38},{\"n\":39},{\"n\":40},{\"n\":41},{\"n\":42},{\"n\":43},{\"n\":44},{\"n\":45},{\"n\":46},{\"n\":47},{\"n\":48},{\"n\":49},{\"n\":50},{\"n\":51},{\"n\":52},{\"n\":53},{\"n\":54},{\"n\":55},{\"n\":56},{\"n\":57},{\"n\":58},{\"n\":59},{\"n\":60},{\"n\":61},{\"n\":62},{\"n\":63},{\"n\":64},{\"n\":65},{\"n\":66},{\"n\":67},{\"n\":68},{\"n\":69},{\"n\":70},{\"n\":71},{\"n\":72},{\"n\":73},{\"n\":74},{\"n\":75},{\"n\":76},{\"n\":77},{\"n\":78},{\"n\":79},{\"n\":80},{\"n\":81},{\"n\":82},{\"n\":83},{\"n\":84},{\"n\":85},{\"n\":86},{\"n\":87},{\"n\":88},{\"n\":89},{\"n\":90},{\"n\":91},{\"n\":92},{\"n\":93},{\"n\":94},{\"n\":95},{\"n\":96},{\"n\":97},{\"n\":98},{\"n\":99},{\"n\":100},{\"n\":101},{\"n\":102}]"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "check": "LIMIT 0 is not reported as implicit",
+      "ok": true,
+      "evidence": {
+        "applied_limit": null,
+        "raw_tool_result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "[]"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "check": "nested limit is not outer limit",
+      "ok": true,
+      "evidence": [
+        {
+          "n": 0
+        },
+        {
+          "n": 1
+        },
+        {
+          "n": 2
+        },
+        {
+          "n": 3
+        },
+        {
+          "n": 4
+        },
+        {
+          "n": 5
+        },
+        {
+          "n": 6
+        },
+        {
+          "n": 7
+        },
+        {
+          "n": 8
+        },
+        {
+          "n": 9
+        },
+        {
+          "n": 10
+        },
+        {
+          "n": 11
+        },
+        {
+          "n": 12
+        },
+        {
+          "n": 13
+        },
+        {
+          "n": 14
+        },
+        {
+          "n": 15
+        },
+        {
+          "n": 16
+        },
+        {
+          "n": 17
+        },
+        {
+          "n": 18
+        },
+        {
+          "n": 19
+        },
+        {
+          "n": 20
+        },
+        {
+          "n": 21
+        },
+        {
+          "n": 22
+        },
+        {
+          "n": 23
+        },
+        {
+          "n": 24
+        },
+        {
+          "n": 25
+        },
+        {
+          "n": 26
+        },
+        {
+          "n": 27
+        },
+        {
+          "n": 28
+        },
+        {
+          "n": 29
+        },
+        {
+          "n": 30
+        },
+        {
+          "n": 31
+        },
+        {
+          "n": 32
+        },
+        {
+          "n": 33
+        },
+        {
+          "n": 34
+        },
+        {
+          "n": 35
+        },
+        {
+          "n": 36
+        },
+        {
+          "n": 37
+        },
+        {
+          "n": 38
+        },
+        {
+          "n": 39
+        },
+        {
+          "n": 40
+        },
+        {
+          "n": 41
+        },
+        {
+          "n": 42
+        },
+        {
+          "n": 43
+        },
+        {
+          "n": 44
+        },
+        {
+          "n": 45
+        },
+        {
+          "n": 46
+        },
+        {
+          "n": 47
+        },
+        {
+          "n": 48
+        },
+        {
+          "n": 49
+        },
+        {
+          "n": 50
+        },
+        {
+          "n": 51
+        },
+        {
+          "n": 52
+        },
+        {
+          "n": 53
+        },
+        {
+          "n": 54
+        },
+        {
+          "n": 55
+        },
+        {
+          "n": 56
+        },
+        {
+          "n": 57
+        },
+        {
+          "n": 58
+        },
+        {
+          "n": 59
+        },
+        {
+          "n": 60
+        },
+        {
+          "n": 61
+        },
+        {
+          "n": 62
+        },
+        {
+          "n": 63
+        },
+        {
+          "n": 64
+        },
+        {
+          "n": 65
+        },
+        {
+          "n": 66
+        },
+        {
+          "n": 67
+        },
+        {
+          "n": 68
+        },
+        {
+          "n": 69
+        },
+        {
+          "n": 70
+        },
+        {
+          "n": 71
+        },
+        {
+          "n": 72
+        },
+        {
+          "n": 73
+        },
+        {
+          "n": 74
+        },
+        {
+          "n": 75
+        },
+        {
+          "n": 76
+        },
+        {
+          "n": 77
+        },
+        {
+          "n": 78
+        },
+        {
+          "n": 79
+        },
+        {
+          "n": 80
+        },
+        {
+          "n": 81
+        },
+        {
+          "n": 82
+        },
+        {
+          "n": 83
+        },
+        {
+          "n": 84
+        },
+        {
+          "n": 85
+        },
+        {
+          "n": 86
+        },
+        {
+          "n": 87
+        },
+        {
+          "n": 88
+        },
+        {
+          "n": 89
+        },
+        {
+          "n": 90
+        },
+        {
+          "n": 91
+        },
+        {
+          "n": 92
+        },
+        {
+          "n": 93
+        },
+        {
+          "n": 94
+        },
+        {
+          "n": 95
+        },
+        {
+          "n": 96
+        },
+        {
+          "n": 97
+        },
+        {
+          "n": 98
+        },
+        {
+          "n": 99
+        }
+      ]
+    },
+    {
+      "check": "comments are not limit clauses",
+      "ok": true,
+      "evidence": [
+        {
+          "n": 0
+        },
+        {
+          "n": 1
+        },
+        {
+          "n": 2
+        },
+        {
+          "n": 3
+        },
+        {
+          "n": 4
+        },
+        {
+          "n": 5
+        },
+        {
+          "n": 6
+        },
+        {
+          "n": 7
+        },
+        {
+          "n": 8
+        },
+        {
+          "n": 9
+        },
+        {
+          "n": 10
+        },
+        {
+          "n": 11
+        },
+        {
+          "n": 12
+        },
+        {
+          "n": 13
+        },
+        {
+          "n": 14
+        },
+        {
+          "n": 15
+        },
+        {
+          "n": 16
+        },
+        {
+          "n": 17
+        },
+        {
+          "n": 18
+        },
+        {
+          "n": 19
+        },
+        {
+          "n": 20
+        },
+        {
+          "n": 21
+        },
+        {
+          "n": 22
+        },
+        {
+          "n": 23
+        },
+        {
+          "n": 24
+        },
+        {
+          "n": 25
+        },
+        {
+          "n": 26
+        },
+        {
+          "n": 27
+        },
+        {
+          "n": 28
+        },
+        {
+          "n": 29
+        },
+        {
+          "n": 30
+        },
+        {
+          "n": 31
+        },
+        {
+          "n": 32
+        },
+        {
+          "n": 33
+        },
+        {
+          "n": 34
+        },
+        {
+          "n": 35
+        },
+        {
+          "n": 36
+        },
+        {
+          "n": 37
+        },
+        {
+          "n": 38
+        },
+        {
+          "n": 39
+        },
+        {
+          "n": 40
+        },
+        {
+          "n": 41
+        },
+        {
+          "n": 42
+        },
+        {
+          "n": 43
+        },
+        {
+          "n": 44
+        },
+        {
+          "n": 45
+        },
+        {
+          "n": 46
+        },
+        {
+          "n": 47
+        },
+        {
+          "n": 48
+        },
+        {
+          "n": 49
+        },
+        {
+          "n": 50
+        },
+        {
+          "n": 51
+        },
+        {
+          "n": 52
+        },
+        {
+          "n": 53
+        },
+        {
+          "n": 54
+        },
+        {
+          "n": 55
+        },
+        {
+          "n": 56
+        },
+        {
+          "n": 57
+        },
+        {
+          "n": 58
+        },
+        {
+          "n": 59
+        },
+        {
+          "n": 60
+        },
+        {
+          "n": 61
+        },
+        {
+          "n": 62
+        },
+        {
+          "n": 63
+        },
+        {
+          "n": 64
+        },
+        {
+          "n": 65
+        },
+        {
+          "n": 66
+        },
+        {
+          "n": 67
+        },
+        {
+          "n": 68
+        },
+        {
+          "n": 69
+        },
+        {
+          "n": 70
+        },
+        {
+          "n": 71
+        },
+        {
+          "n": 72
+        },
+        {
+          "n": 73
+        },
+        {
+          "n": 74
+        },
+        {
+          "n": 75
+        },
+        {
+          "n": 76
+        },
+        {
+          "n": 77
+        },
+        {
+          "n": 78
+        },
+        {
+          "n": 79
+        },
+        {
+          "n": 80
+        },
+        {
+          "n": 81
+        },
+        {
+          "n": 82
+        },
+        {
+          "n": 83
+        },
+        {
+          "n": 84
+        },
+        {
+          "n": 85
+        },
+        {
+          "n": 86
+        },
+        {
+          "n": 87
+        },
+        {
+          "n": 88
+        },
+        {
+          "n": 89
+        },
+        {
+          "n": 90
+        },
+        {
+          "n": 91
+        },
+        {
+          "n": 92
+        },
+        {
+          "n": 93
+        },
+        {
+          "n": 94
+        },
+        {
+          "n": 95
+        },
+        {
+          "n": 96
+        },
+        {
+          "n": 97
+        },
+        {
+          "n": 98
+        },
+        {
+          "n": 99
+        }
+      ]
+    },
+    {
+      "check": "query OFFSET without LIMIT still capped",
+      "ok": true,
+      "evidence": [
+        {
+          "n": 2
+        },
+        {
+          "n": 3
+        },
+        {
+          "n": 4
+        },
+        {
+          "n": 5
+        },
+        {
+          "n": 6
+        },
+        {
+          "n": 7
+        },
+        {
+          "n": 8
+        },
+        {
+          "n": 9
+        },
+        {
+          "n": 10
+        },
+        {
+          "n": 11
+        },
+        {
+          "n": 12
+        },
+        {
+          "n": 13
+        },
+        {
+          "n": 14
+        },
+        {
+          "n": 15
+        },
+        {
+          "n": 16
+        },
+        {
+          "n": 17
+        },
+        {
+          "n": 18
+        },
+        {
+          "n": 19
+        },
+        {
+          "n": 20
+        },
+        {
+          "n": 21
+        },
+        {
+          "n": 22
+        },
+        {
+          "n": 23
+        },
+        {
+          "n": 24
+        },
+        {
+          "n": 25
+        },
+        {
+          "n": 26
+        },
+        {
+          "n": 27
+        },
+        {
+          "n": 28
+        },
+        {
+          "n": 29
+        },
+        {
+          "n": 30
+        },
+        {
+          "n": 31
+        },
+        {
+          "n": 32
+        },
+        {
+          "n": 33
+        },
+        {
+          "n": 34
+        },
+        {
+          "n": 35
+        },
+        {
+          "n": 36
+        },
+        {
+          "n": 37
+        },
+        {
+          "n": 38
+        },
+        {
+          "n": 39
+        },
+        {
+          "n": 40
+        },
+        {
+          "n": 41
+        },
+        {
+          "n": 42
+        },
+        {
+          "n": 43
+        },
+        {
+          "n": 44
+        },
+        {
+          "n": 45
+        },
+        {
+          "n": 46
+        },
+        {
+          "n": 47
+        },
+        {
+          "n": 48
+        },
+        {
+          "n": 49
+        },
+        {
+          "n": 50
+        },
+        {
+          "n": 51
+        },
+        {
+          "n": 52
+        },
+        {
+          "n": 53
+        },
+        {
+          "n": 54
+        },
+        {
+          "n": 55
+        },
+        {
+          "n": 56
+        },
+        {
+          "n": 57
+        },
+        {
+          "n": 58
+        },
+        {
+          "n": 59
+        },
+        {
+          "n": 60
+        },
+        {
+          "n": 61
+        },
+        {
+          "n": 62
+        },
+        {
+          "n": 63
+        },
+        {
+          "n": 64
+        },
+        {
+          "n": 65
+        },
+        {
+          "n": 66
+        },
+        {
+          "n": 67
+        },
+        {
+          "n": 68
+        },
+        {
+          "n": 69
+        },
+        {
+          "n": 70
+        },
+        {
+          "n": 71
+        },
+        {
+          "n": 72
+        },
+        {
+          "n": 73
+        },
+        {
+          "n": 74
+        },
+        {
+          "n": 75
+        },
+        {
+          "n": 76
+        },
+        {
+          "n": 77
+        },
+        {
+          "n": 78
+        },
+        {
+          "n": 79
+        },
+        {
+          "n": 80
+        },
+        {
+          "n": 81
+        },
+        {
+          "n": 82
+        },
+        {
+          "n": 83
+        },
+        {
+          "n": 84
+        },
+        {
+          "n": 85
+        },
+        {
+          "n": 86
+        },
+        {
+          "n": 87
+        },
+        {
+          "n": 88
+        },
+        {
+          "n": 89
+        },
+        {
+          "n": 90
+        },
+        {
+          "n": 91
+        },
+        {
+          "n": 92
+        },
+        {
+          "n": 93
+        },
+        {
+          "n": 94
+        },
+        {
+          "n": 95
+        },
+        {
+          "n": 96
+        },
+        {
+          "n": 97
+        },
+        {
+          "n": 98
+        },
+        {
+          "n": 99
+        },
+        {
+          "n": 100
+        },
+        {
+          "n": 101
+        }
+      ]
+    },
+    {
+      "check": "query fixed arrays remain JSON",
+      "ok": true,
+      "evidence": [
+        {
+          "a": [
+            1,
+            2,
+            3
+          ],
+          "b": {
+            "nested": [
+              "x",
+              null
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "check": "execute OFFSET without LIMIT still capped",
+      "ok": true,
+      "evidence": [
+        {
+          "n": 2
+        },
+        {
+          "n": 3
+        },
+        {
+          "n": 4
+        },
+        {
+          "n": 5
+        },
+        {
+          "n": 6
+        },
+        {
+          "n": 7
+        },
+        {
+          "n": 8
+        },
+        {
+          "n": 9
+        },
+        {
+          "n": 10
+        },
+        {
+          "n": 11
+        },
+        {
+          "n": 12
+        },
+        {
+          "n": 13
+        },
+        {
+          "n": 14
+        },
+        {
+          "n": 15
+        },
+        {
+          "n": 16
+        },
+        {
+          "n": 17
+        },
+        {
+          "n": 18
+        },
+        {
+          "n": 19
+        },
+        {
+          "n": 20
+        },
+        {
+          "n": 21
+        },
+        {
+          "n": 22
+        },
+        {
+          "n": 23
+        },
+        {
+          "n": 24
+        },
+        {
+          "n": 25
+        },
+        {
+          "n": 26
+        },
+        {
+          "n": 27
+        },
+        {
+          "n": 28
+        },
+        {
+          "n": 29
+        },
+        {
+          "n": 30
+        },
+        {
+          "n": 31
+        },
+        {
+          "n": 32
+        },
+        {
+          "n": 33
+        },
+        {
+          "n": 34
+        },
+        {
+          "n": 35
+        },
+        {
+          "n": 36
+        },
+        {
+          "n": 37
+        },
+        {
+          "n": 38
+        },
+        {
+          "n": 39
+        },
+        {
+          "n": 40
+        },
+        {
+          "n": 41
+        },
+        {
+          "n": 42
+        },
+        {
+          "n": 43
+        },
+        {
+          "n": 44
+        },
+        {
+          "n": 45
+        },
+        {
+          "n": 46
+        },
+        {
+          "n": 47
+        },
+        {
+          "n": 48
+        },
+        {
+          "n": 49
+        },
+        {
+          "n": 50
+        },
+        {
+          "n": 51
+        },
+        {
+          "n": 52
+        },
+        {
+          "n": 53
+        },
+        {
+          "n": 54
+        },
+        {
+          "n": 55
+        },
+        {
+          "n": 56
+        },
+        {
+          "n": 57
+        },
+        {
+          "n": 58
+        },
+        {
+          "n": 59
+        },
+        {
+          "n": 60
+        },
+        {
+          "n": 61
+        },
+        {
+          "n": 62
+        },
+        {
+          "n": 63
+        },
+        {
+          "n": 64
+        },
+        {
+          "n": 65
+        },
+        {
+          "n": 66
+        },
+        {
+          "n": 67
+        },
+        {
+          "n": 68
+        },
+        {
+          "n": 69
+        },
+        {
+          "n": 70
+        },
+        {
+          "n": 71
+        },
+        {
+          "n": 72
+        },
+        {
+          "n": 73
+        },
+        {
+          "n": 74
+        },
+        {
+          "n": 75
+        },
+        {
+          "n": 76
+        },
+        {
+          "n": 77
+        },
+        {
+          "n": 78
+        },
+        {
+          "n": 79
+        },
+        {
+          "n": 80
+        },
+        {
+          "n": 81
+        },
+        {
+          "n": 82
+        },
+        {
+          "n": 83
+        },
+        {
+          "n": 84
+        },
+        {
+          "n": 85
+        },
+        {
+          "n": 86
+        },
+        {
+          "n": 87
+        },
+        {
+          "n": 88
+        },
+        {
+          "n": 89
+        },
+        {
+          "n": 90
+        },
+        {
+          "n": 91
+        },
+        {
+          "n": 92
+        },
+        {
+          "n": 93
+        },
+        {
+          "n": 94
+        },
+        {
+          "n": 95
+        },
+        {
+          "n": 96
+        },
+        {
+          "n": 97
+        },
+        {
+          "n": 98
+        },
+        {
+          "n": 99
+        },
+        {
+          "n": 100
+        },
+        {
+          "n": 101
+        }
+      ]
+    },
+    {
+      "check": "execute fixed arrays remain JSON",
+      "ok": true,
+      "evidence": [
+        {
+          "a": [
+            1,
+            2,
+            3
+          ],
+          "b": {
+            "nested": [
+              "x",
+              null
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "check": "execute SELECT has same default limit",
+      "ok": true,
+      "evidence": [
+        {
+          "n": 0
+        },
+        {
+          "n": 1
+        },
+        {
+          "n": 2
+        },
+        {
+          "n": 3
+        },
+        {
+          "n": 4
+        },
+        {
+          "n": 5
+        },
+        {
+          "n": 6
+        },
+        {
+          "n": 7
+        },
+        {
+          "n": 8
+        },
+        {
+          "n": 9
+        },
+        {
+          "n": 10
+        },
+        {
+          "n": 11
+        },
+        {
+          "n": 12
+        },
+        {
+          "n": 13
+        },
+        {
+          "n": 14
+        },
+        {
+          "n": 15
+        },
+        {
+          "n": 16
+        },
+        {
+          "n": 17
+        },
+        {
+          "n": 18
+        },
+        {
+          "n": 19
+        },
+        {
+          "n": 20
+        },
+        {
+          "n": 21
+        },
+        {
+          "n": 22
+        },
+        {
+          "n": 23
+        },
+        {
+          "n": 24
+        },
+        {
+          "n": 25
+        },
+        {
+          "n": 26
+        },
+        {
+          "n": 27
+        },
+        {
+          "n": 28
+        },
+        {
+          "n": 29
+        },
+        {
+          "n": 30
+        },
+        {
+          "n": 31
+        },
+        {
+          "n": 32
+        },
+        {
+          "n": 33
+        },
+        {
+          "n": 34
+        },
+        {
+          "n": 35
+        },
+        {
+          "n": 36
+        },
+        {
+          "n": 37
+        },
+        {
+          "n": 38
+        },
+        {
+          "n": 39
+        },
+        {
+          "n": 40
+        },
+        {
+          "n": 41
+        },
+        {
+          "n": 42
+        },
+        {
+          "n": 43
+        },
+        {
+          "n": 44
+        },
+        {
+          "n": 45
+        },
+        {
+          "n": 46
+        },
+        {
+          "n": 47
+        },
+        {
+          "n": 48
+        },
+        {
+          "n": 49
+        },
+        {
+          "n": 50
+        },
+        {
+          "n": 51
+        },
+        {
+          "n": 52
+        },
+        {
+          "n": 53
+        },
+        {
+          "n": 54
+        },
+        {
+          "n": 55
+        },
+        {
+          "n": 56
+        },
+        {
+          "n": 57
+        },
+        {
+          "n": 58
+        },
+        {
+          "n": 59
+        },
+        {
+          "n": 60
+        },
+        {
+          "n": 61
+        },
+        {
+          "n": 62
+        },
+        {
+          "n": 63
+        },
+        {
+          "n": 64
+        },
+        {
+          "n": 65
+        },
+        {
+          "n": 66
+        },
+        {
+          "n": 67
+        },
+        {
+          "n": 68
+        },
+        {
+          "n": 69
+        },
+        {
+          "n": 70
+        },
+        {
+          "n": 71
+        },
+        {
+          "n": 72
+        },
+        {
+          "n": 73
+        },
+        {
+          "n": 74
+        },
+        {
+          "n": 75
+        },
+        {
+          "n": 76
+        },
+        {
+          "n": 77
+        },
+        {
+          "n": 78
+        },
+        {
+          "n": 79
+        },
+        {
+          "n": 80
+        },
+        {
+          "n": 81
+        },
+        {
+          "n": 82
+        },
+        {
+          "n": 83
+        },
+        {
+          "n": 84
+        },
+        {
+          "n": 85
+        },
+        {
+          "n": 86
+        },
+        {
+          "n": 87
+        },
+        {
+          "n": 88
+        },
+        {
+          "n": 89
+        },
+        {
+          "n": 90
+        },
+        {
+          "n": 91
+        },
+        {
+          "n": 92
+        },
+        {
+          "n": 93
+        },
+        {
+          "n": 94
+        },
+        {
+          "n": 95
+        },
+        {
+          "n": 96
+        },
+        {
+          "n": 97
+        },
+        {
+          "n": 98
+        },
+        {
+          "n": 99
+        }
+      ]
+    },
+    {
+      "check": "nested values remain JSON",
+      "ok": true,
+      "evidence": [
+        {
+          "messages": [
+            {
+              "text": "a\nb",
+              "n": null
+            },
+            {
+              "text": "quoted \" text",
+              "n": 7
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "check": "DDL on the lake",
+      "ok": true,
+      "evidence": {
+        "success": true,
+        "statement_type": "CREATE",
+        "rows": [],
+        "applied_limit": null
+      }
+    },
+    {
+      "check": "insert",
+      "ok": true,
+      "evidence": {
+        "success": true,
+        "statement_type": "INSERT",
+        "rows": [
+          {
+            "Count": 2
+          }
+        ],
+        "applied_limit": null
+      }
+    },
+    {
+      "check": "update",
+      "ok": true,
+      "evidence": {
+        "success": true,
+        "statement_type": "UPDATE",
+        "rows": [
+          {
+            "Count": 1
+          }
+        ],
+        "applied_limit": null
+      }
+    },
+    {
+      "check": "execute returns SELECT rows",
+      "ok": true,
+      "evidence": [
+        {
+          "value": "full result"
+        }
+      ]
+    },
+    {
+      "check": "delete",
+      "ok": true,
+      "evidence": {
+        "success": true,
+        "statement_type": "DELETE",
+        "rows": [
+          {
+            "Count": 1
+          }
+        ],
+        "applied_limit": null
+      }
+    },
+    {
+      "check": "write visible on next MCP connection",
+      "ok": true,
+      "evidence": [
+        {
+          "id": 1,
+          "value": "after"
+        }
+      ]
+    },
+    {
+      "check": "shellfs pipeline",
+      "ok": true,
+      "evidence": [
+        {
+          "value": "terminal-ok"
+        }
+      ]
+    },
+    {
+      "check": "shellfs is not prepared/executed twice",
+      "ok": true,
+      "evidence": {
+        "invocation_receipt": "ran\n"
+      }
+    },
+    {
+      "check": "multi-statement rejection precedes writes",
+      "ok": true,
+      "evidence": []
+    },
+    {
+      "check": "Quack reads same committed lake data",
+      "ok": true,
+      "evidence": [
+        {
+          "id": 1,
+          "value": "after"
+        }
+      ]
+    },
+    {
+      "check": "array barrier and CROSS JOIN UNNEST: 1 statements",
+      "ok": true,
+      "evidence": {
+        "sql": "WITH inputs AS (\n            SELECT range AS input_id, format('SELECT {} AS answer', range) AS q FROM range(1)),\n            fired AS (SELECT array_agg(struct_pack(input_id := input_id, q := q, response := http_post_form(\n            format('http://127.0.0.1:{}/sql', getenv('DUCKSTACK_API_PORT')),\n            MAP{}, MAP{'sql':q})) ORDER BY input_id) AS arr FROM inputs)\n            SELECT item.input_id AS input_id, item.q AS q,\n            item.response.status::INTEGER AS status, item.response.body AS body\n            FROM fired CROSS JOIN UNNEST(arr) WITH ORDINALITY AS response(item, position)\n            ORDER BY position LIMIT 1",
+        "receipts": [
+          {
+            "input_id": 0,
+            "q": "SELECT 0 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":0}]"
+          }
+        ]
+      }
+    },
+    {
+      "check": "array barrier and CROSS JOIN UNNEST: 2 statements",
+      "ok": true,
+      "evidence": {
+        "sql": "WITH inputs AS (\n            SELECT range AS input_id, format('SELECT {} AS answer', range) AS q FROM range(2)),\n            fired AS (SELECT array_agg(struct_pack(input_id := input_id, q := q, response := http_post_form(\n            format('http://127.0.0.1:{}/sql', getenv('DUCKSTACK_API_PORT')),\n            MAP{}, MAP{'sql':q})) ORDER BY input_id) AS arr FROM inputs)\n            SELECT item.input_id AS input_id, item.q AS q,\n            item.response.status::INTEGER AS status, item.response.body AS body\n            FROM fired CROSS JOIN UNNEST(arr) WITH ORDINALITY AS response(item, position)\n            ORDER BY position LIMIT 2",
+        "receipts": [
+          {
+            "input_id": 0,
+            "q": "SELECT 0 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":0}]"
+          },
+          {
+            "input_id": 1,
+            "q": "SELECT 1 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":1}]"
+          }
+        ]
+      }
+    },
+    {
+      "check": "array barrier and CROSS JOIN UNNEST: 257 statements",
+      "ok": true,
+      "evidence": {
+        "sql": "WITH inputs AS (\n            SELECT range AS input_id, format('SELECT {} AS answer', range) AS q FROM range(257)),\n            fired AS (SELECT array_agg(struct_pack(input_id := input_id, q := q, response := http_post_form(\n            format('http://127.0.0.1:{}/sql', getenv('DUCKSTACK_API_PORT')),\n            MAP{}, MAP{'sql':q})) ORDER BY input_id) AS arr FROM inputs)\n            SELECT item.input_id AS input_id, item.q AS q,\n            item.response.status::INTEGER AS status, item.response.body AS body\n            FROM fired CROSS JOIN UNNEST(arr) WITH ORDINALITY AS response(item, position)\n            ORDER BY position LIMIT 257",
+        "receipts": [
+          {
+            "input_id": 0,
+            "q": "SELECT 0 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":0}]"
+          },
+          {
+            "input_id": 1,
+            "q": "SELECT 1 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":1}]"
+          },
+          {
+            "input_id": 2,
+            "q": "SELECT 2 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":2}]"
+          },
+          {
+            "input_id": 3,
+            "q": "SELECT 3 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":3}]"
+          },
+          {
+            "input_id": 4,
+            "q": "SELECT 4 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":4}]"
+          },
+          {
+            "input_id": 5,
+            "q": "SELECT 5 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":5}]"
+          },
+          {
+            "input_id": 6,
+            "q": "SELECT 6 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":6}]"
+          },
+          {
+            "input_id": 7,
+            "q": "SELECT 7 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":7}]"
+          },
+          {
+            "input_id": 8,
+            "q": "SELECT 8 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":8}]"
+          },
+          {
+            "input_id": 9,
+            "q": "SELECT 9 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":9}]"
+          },
+          {
+            "input_id": 10,
+            "q": "SELECT 10 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":10}]"
+          },
+          {
+            "input_id": 11,
+            "q": "SELECT 11 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":11}]"
+          },
+          {
+            "input_id": 12,
+            "q": "SELECT 12 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":12}]"
+          },
+          {
+            "input_id": 13,
+            "q": "SELECT 13 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":13}]"
+          },
+          {
+            "input_id": 14,
+            "q": "SELECT 14 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":14}]"
+          },
+          {
+            "input_id": 15,
+            "q": "SELECT 15 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":15}]"
+          },
+          {
+            "input_id": 16,
+            "q": "SELECT 16 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":16}]"
+          },
+          {
+            "input_id": 17,
+            "q": "SELECT 17 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":17}]"
+          },
+          {
+            "input_id": 18,
+            "q": "SELECT 18 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":18}]"
+          },
+          {
+            "input_id": 19,
+            "q": "SELECT 19 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":19}]"
+          },
+          {
+            "input_id": 20,
+            "q": "SELECT 20 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":20}]"
+          },
+          {
+            "input_id": 21,
+            "q": "SELECT 21 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":21}]"
+          },
+          {
+            "input_id": 22,
+            "q": "SELECT 22 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":22}]"
+          },
+          {
+            "input_id": 23,
+            "q": "SELECT 23 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":23}]"
+          },
+          {
+            "input_id": 24,
+            "q": "SELECT 24 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":24}]"
+          },
+          {
+            "input_id": 25,
+            "q": "SELECT 25 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":25}]"
+          },
+          {
+            "input_id": 26,
+            "q": "SELECT 26 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":26}]"
+          },
+          {
+            "input_id": 27,
+            "q": "SELECT 27 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":27}]"
+          },
+          {
+            "input_id": 28,
+            "q": "SELECT 28 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":28}]"
+          },
+          {
+            "input_id": 29,
+            "q": "SELECT 29 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":29}]"
+          },
+          {
+            "input_id": 30,
+            "q": "SELECT 30 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":30}]"
+          },
+          {
+            "input_id": 31,
+            "q": "SELECT 31 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":31}]"
+          },
+          {
+            "input_id": 32,
+            "q": "SELECT 32 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":32}]"
+          },
+          {
+            "input_id": 33,
+            "q": "SELECT 33 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":33}]"
+          },
+          {
+            "input_id": 34,
+            "q": "SELECT 34 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":34}]"
+          },
+          {
+            "input_id": 35,
+            "q": "SELECT 35 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":35}]"
+          },
+          {
+            "input_id": 36,
+            "q": "SELECT 36 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":36}]"
+          },
+          {
+            "input_id": 37,
+            "q": "SELECT 37 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":37}]"
+          },
+          {
+            "input_id": 38,
+            "q": "SELECT 38 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":38}]"
+          },
+          {
+            "input_id": 39,
+            "q": "SELECT 39 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":39}]"
+          },
+          {
+            "input_id": 40,
+            "q": "SELECT 40 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":40}]"
+          },
+          {
+            "input_id": 41,
+            "q": "SELECT 41 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":41}]"
+          },
+          {
+            "input_id": 42,
+            "q": "SELECT 42 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":42}]"
+          },
+          {
+            "input_id": 43,
+            "q": "SELECT 43 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":43}]"
+          },
+          {
+            "input_id": 44,
+            "q": "SELECT 44 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":44}]"
+          },
+          {
+            "input_id": 45,
+            "q": "SELECT 45 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":45}]"
+          },
+          {
+            "input_id": 46,
+            "q": "SELECT 46 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":46}]"
+          },
+          {
+            "input_id": 47,
+            "q": "SELECT 47 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":47}]"
+          },
+          {
+            "input_id": 48,
+            "q": "SELECT 48 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":48}]"
+          },
+          {
+            "input_id": 49,
+            "q": "SELECT 49 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":49}]"
+          },
+          {
+            "input_id": 50,
+            "q": "SELECT 50 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":50}]"
+          },
+          {
+            "input_id": 51,
+            "q": "SELECT 51 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":51}]"
+          },
+          {
+            "input_id": 52,
+            "q": "SELECT 52 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":52}]"
+          },
+          {
+            "input_id": 53,
+            "q": "SELECT 53 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":53}]"
+          },
+          {
+            "input_id": 54,
+            "q": "SELECT 54 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":54}]"
+          },
+          {
+            "input_id": 55,
+            "q": "SELECT 55 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":55}]"
+          },
+          {
+            "input_id": 56,
+            "q": "SELECT 56 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":56}]"
+          },
+          {
+            "input_id": 57,
+            "q": "SELECT 57 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":57}]"
+          },
+          {
+            "input_id": 58,
+            "q": "SELECT 58 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":58}]"
+          },
+          {
+            "input_id": 59,
+            "q": "SELECT 59 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":59}]"
+          },
+          {
+            "input_id": 60,
+            "q": "SELECT 60 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":60}]"
+          },
+          {
+            "input_id": 61,
+            "q": "SELECT 61 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":61}]"
+          },
+          {
+            "input_id": 62,
+            "q": "SELECT 62 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":62}]"
+          },
+          {
+            "input_id": 63,
+            "q": "SELECT 63 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":63}]"
+          },
+          {
+            "input_id": 64,
+            "q": "SELECT 64 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":64}]"
+          },
+          {
+            "input_id": 65,
+            "q": "SELECT 65 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":65}]"
+          },
+          {
+            "input_id": 66,
+            "q": "SELECT 66 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":66}]"
+          },
+          {
+            "input_id": 67,
+            "q": "SELECT 67 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":67}]"
+          },
+          {
+            "input_id": 68,
+            "q": "SELECT 68 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":68}]"
+          },
+          {
+            "input_id": 69,
+            "q": "SELECT 69 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":69}]"
+          },
+          {
+            "input_id": 70,
+            "q": "SELECT 70 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":70}]"
+          },
+          {
+            "input_id": 71,
+            "q": "SELECT 71 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":71}]"
+          },
+          {
+            "input_id": 72,
+            "q": "SELECT 72 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":72}]"
+          },
+          {
+            "input_id": 73,
+            "q": "SELECT 73 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":73}]"
+          },
+          {
+            "input_id": 74,
+            "q": "SELECT 74 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":74}]"
+          },
+          {
+            "input_id": 75,
+            "q": "SELECT 75 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":75}]"
+          },
+          {
+            "input_id": 76,
+            "q": "SELECT 76 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":76}]"
+          },
+          {
+            "input_id": 77,
+            "q": "SELECT 77 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":77}]"
+          },
+          {
+            "input_id": 78,
+            "q": "SELECT 78 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":78}]"
+          },
+          {
+            "input_id": 79,
+            "q": "SELECT 79 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":79}]"
+          },
+          {
+            "input_id": 80,
+            "q": "SELECT 80 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":80}]"
+          },
+          {
+            "input_id": 81,
+            "q": "SELECT 81 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":81}]"
+          },
+          {
+            "input_id": 82,
+            "q": "SELECT 82 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":82}]"
+          },
+          {
+            "input_id": 83,
+            "q": "SELECT 83 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":83}]"
+          },
+          {
+            "input_id": 84,
+            "q": "SELECT 84 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":84}]"
+          },
+          {
+            "input_id": 85,
+            "q": "SELECT 85 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":85}]"
+          },
+          {
+            "input_id": 86,
+            "q": "SELECT 86 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":86}]"
+          },
+          {
+            "input_id": 87,
+            "q": "SELECT 87 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":87}]"
+          },
+          {
+            "input_id": 88,
+            "q": "SELECT 88 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":88}]"
+          },
+          {
+            "input_id": 89,
+            "q": "SELECT 89 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":89}]"
+          },
+          {
+            "input_id": 90,
+            "q": "SELECT 90 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":90}]"
+          },
+          {
+            "input_id": 91,
+            "q": "SELECT 91 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":91}]"
+          },
+          {
+            "input_id": 92,
+            "q": "SELECT 92 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":92}]"
+          },
+          {
+            "input_id": 93,
+            "q": "SELECT 93 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":93}]"
+          },
+          {
+            "input_id": 94,
+            "q": "SELECT 94 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":94}]"
+          },
+          {
+            "input_id": 95,
+            "q": "SELECT 95 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":95}]"
+          },
+          {
+            "input_id": 96,
+            "q": "SELECT 96 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":96}]"
+          },
+          {
+            "input_id": 97,
+            "q": "SELECT 97 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":97}]"
+          },
+          {
+            "input_id": 98,
+            "q": "SELECT 98 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":98}]"
+          },
+          {
+            "input_id": 99,
+            "q": "SELECT 99 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":99}]"
+          },
+          {
+            "input_id": 100,
+            "q": "SELECT 100 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":100}]"
+          },
+          {
+            "input_id": 101,
+            "q": "SELECT 101 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":101}]"
+          },
+          {
+            "input_id": 102,
+            "q": "SELECT 102 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":102}]"
+          },
+          {
+            "input_id": 103,
+            "q": "SELECT 103 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":103}]"
+          },
+          {
+            "input_id": 104,
+            "q": "SELECT 104 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":104}]"
+          },
+          {
+            "input_id": 105,
+            "q": "SELECT 105 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":105}]"
+          },
+          {
+            "input_id": 106,
+            "q": "SELECT 106 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":106}]"
+          },
+          {
+            "input_id": 107,
+            "q": "SELECT 107 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":107}]"
+          },
+          {
+            "input_id": 108,
+            "q": "SELECT 108 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":108}]"
+          },
+          {
+            "input_id": 109,
+            "q": "SELECT 109 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":109}]"
+          },
+          {
+            "input_id": 110,
+            "q": "SELECT 110 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":110}]"
+          },
+          {
+            "input_id": 111,
+            "q": "SELECT 111 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":111}]"
+          },
+          {
+            "input_id": 112,
+            "q": "SELECT 112 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":112}]"
+          },
+          {
+            "input_id": 113,
+            "q": "SELECT 113 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":113}]"
+          },
+          {
+            "input_id": 114,
+            "q": "SELECT 114 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":114}]"
+          },
+          {
+            "input_id": 115,
+            "q": "SELECT 115 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":115}]"
+          },
+          {
+            "input_id": 116,
+            "q": "SELECT 116 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":116}]"
+          },
+          {
+            "input_id": 117,
+            "q": "SELECT 117 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":117}]"
+          },
+          {
+            "input_id": 118,
+            "q": "SELECT 118 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":118}]"
+          },
+          {
+            "input_id": 119,
+            "q": "SELECT 119 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":119}]"
+          },
+          {
+            "input_id": 120,
+            "q": "SELECT 120 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":120}]"
+          },
+          {
+            "input_id": 121,
+            "q": "SELECT 121 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":121}]"
+          },
+          {
+            "input_id": 122,
+            "q": "SELECT 122 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":122}]"
+          },
+          {
+            "input_id": 123,
+            "q": "SELECT 123 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":123}]"
+          },
+          {
+            "input_id": 124,
+            "q": "SELECT 124 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":124}]"
+          },
+          {
+            "input_id": 125,
+            "q": "SELECT 125 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":125}]"
+          },
+          {
+            "input_id": 126,
+            "q": "SELECT 126 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":126}]"
+          },
+          {
+            "input_id": 127,
+            "q": "SELECT 127 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":127}]"
+          },
+          {
+            "input_id": 128,
+            "q": "SELECT 128 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":128}]"
+          },
+          {
+            "input_id": 129,
+            "q": "SELECT 129 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":129}]"
+          },
+          {
+            "input_id": 130,
+            "q": "SELECT 130 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":130}]"
+          },
+          {
+            "input_id": 131,
+            "q": "SELECT 131 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":131}]"
+          },
+          {
+            "input_id": 132,
+            "q": "SELECT 132 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":132}]"
+          },
+          {
+            "input_id": 133,
+            "q": "SELECT 133 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":133}]"
+          },
+          {
+            "input_id": 134,
+            "q": "SELECT 134 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":134}]"
+          },
+          {
+            "input_id": 135,
+            "q": "SELECT 135 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":135}]"
+          },
+          {
+            "input_id": 136,
+            "q": "SELECT 136 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":136}]"
+          },
+          {
+            "input_id": 137,
+            "q": "SELECT 137 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":137}]"
+          },
+          {
+            "input_id": 138,
+            "q": "SELECT 138 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":138}]"
+          },
+          {
+            "input_id": 139,
+            "q": "SELECT 139 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":139}]"
+          },
+          {
+            "input_id": 140,
+            "q": "SELECT 140 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":140}]"
+          },
+          {
+            "input_id": 141,
+            "q": "SELECT 141 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":141}]"
+          },
+          {
+            "input_id": 142,
+            "q": "SELECT 142 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":142}]"
+          },
+          {
+            "input_id": 143,
+            "q": "SELECT 143 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":143}]"
+          },
+          {
+            "input_id": 144,
+            "q": "SELECT 144 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":144}]"
+          },
+          {
+            "input_id": 145,
+            "q": "SELECT 145 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":145}]"
+          },
+          {
+            "input_id": 146,
+            "q": "SELECT 146 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":146}]"
+          },
+          {
+            "input_id": 147,
+            "q": "SELECT 147 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":147}]"
+          },
+          {
+            "input_id": 148,
+            "q": "SELECT 148 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":148}]"
+          },
+          {
+            "input_id": 149,
+            "q": "SELECT 149 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":149}]"
+          },
+          {
+            "input_id": 150,
+            "q": "SELECT 150 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":150}]"
+          },
+          {
+            "input_id": 151,
+            "q": "SELECT 151 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":151}]"
+          },
+          {
+            "input_id": 152,
+            "q": "SELECT 152 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":152}]"
+          },
+          {
+            "input_id": 153,
+            "q": "SELECT 153 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":153}]"
+          },
+          {
+            "input_id": 154,
+            "q": "SELECT 154 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":154}]"
+          },
+          {
+            "input_id": 155,
+            "q": "SELECT 155 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":155}]"
+          },
+          {
+            "input_id": 156,
+            "q": "SELECT 156 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":156}]"
+          },
+          {
+            "input_id": 157,
+            "q": "SELECT 157 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":157}]"
+          },
+          {
+            "input_id": 158,
+            "q": "SELECT 158 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":158}]"
+          },
+          {
+            "input_id": 159,
+            "q": "SELECT 159 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":159}]"
+          },
+          {
+            "input_id": 160,
+            "q": "SELECT 160 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":160}]"
+          },
+          {
+            "input_id": 161,
+            "q": "SELECT 161 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":161}]"
+          },
+          {
+            "input_id": 162,
+            "q": "SELECT 162 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":162}]"
+          },
+          {
+            "input_id": 163,
+            "q": "SELECT 163 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":163}]"
+          },
+          {
+            "input_id": 164,
+            "q": "SELECT 164 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":164}]"
+          },
+          {
+            "input_id": 165,
+            "q": "SELECT 165 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":165}]"
+          },
+          {
+            "input_id": 166,
+            "q": "SELECT 166 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":166}]"
+          },
+          {
+            "input_id": 167,
+            "q": "SELECT 167 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":167}]"
+          },
+          {
+            "input_id": 168,
+            "q": "SELECT 168 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":168}]"
+          },
+          {
+            "input_id": 169,
+            "q": "SELECT 169 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":169}]"
+          },
+          {
+            "input_id": 170,
+            "q": "SELECT 170 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":170}]"
+          },
+          {
+            "input_id": 171,
+            "q": "SELECT 171 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":171}]"
+          },
+          {
+            "input_id": 172,
+            "q": "SELECT 172 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":172}]"
+          },
+          {
+            "input_id": 173,
+            "q": "SELECT 173 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":173}]"
+          },
+          {
+            "input_id": 174,
+            "q": "SELECT 174 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":174}]"
+          },
+          {
+            "input_id": 175,
+            "q": "SELECT 175 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":175}]"
+          },
+          {
+            "input_id": 176,
+            "q": "SELECT 176 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":176}]"
+          },
+          {
+            "input_id": 177,
+            "q": "SELECT 177 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":177}]"
+          },
+          {
+            "input_id": 178,
+            "q": "SELECT 178 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":178}]"
+          },
+          {
+            "input_id": 179,
+            "q": "SELECT 179 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":179}]"
+          },
+          {
+            "input_id": 180,
+            "q": "SELECT 180 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":180}]"
+          },
+          {
+            "input_id": 181,
+            "q": "SELECT 181 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":181}]"
+          },
+          {
+            "input_id": 182,
+            "q": "SELECT 182 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":182}]"
+          },
+          {
+            "input_id": 183,
+            "q": "SELECT 183 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":183}]"
+          },
+          {
+            "input_id": 184,
+            "q": "SELECT 184 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":184}]"
+          },
+          {
+            "input_id": 185,
+            "q": "SELECT 185 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":185}]"
+          },
+          {
+            "input_id": 186,
+            "q": "SELECT 186 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":186}]"
+          },
+          {
+            "input_id": 187,
+            "q": "SELECT 187 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":187}]"
+          },
+          {
+            "input_id": 188,
+            "q": "SELECT 188 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":188}]"
+          },
+          {
+            "input_id": 189,
+            "q": "SELECT 189 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":189}]"
+          },
+          {
+            "input_id": 190,
+            "q": "SELECT 190 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":190}]"
+          },
+          {
+            "input_id": 191,
+            "q": "SELECT 191 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":191}]"
+          },
+          {
+            "input_id": 192,
+            "q": "SELECT 192 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":192}]"
+          },
+          {
+            "input_id": 193,
+            "q": "SELECT 193 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":193}]"
+          },
+          {
+            "input_id": 194,
+            "q": "SELECT 194 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":194}]"
+          },
+          {
+            "input_id": 195,
+            "q": "SELECT 195 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":195}]"
+          },
+          {
+            "input_id": 196,
+            "q": "SELECT 196 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":196}]"
+          },
+          {
+            "input_id": 197,
+            "q": "SELECT 197 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":197}]"
+          },
+          {
+            "input_id": 198,
+            "q": "SELECT 198 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":198}]"
+          },
+          {
+            "input_id": 199,
+            "q": "SELECT 199 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":199}]"
+          },
+          {
+            "input_id": 200,
+            "q": "SELECT 200 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":200}]"
+          },
+          {
+            "input_id": 201,
+            "q": "SELECT 201 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":201}]"
+          },
+          {
+            "input_id": 202,
+            "q": "SELECT 202 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":202}]"
+          },
+          {
+            "input_id": 203,
+            "q": "SELECT 203 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":203}]"
+          },
+          {
+            "input_id": 204,
+            "q": "SELECT 204 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":204}]"
+          },
+          {
+            "input_id": 205,
+            "q": "SELECT 205 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":205}]"
+          },
+          {
+            "input_id": 206,
+            "q": "SELECT 206 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":206}]"
+          },
+          {
+            "input_id": 207,
+            "q": "SELECT 207 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":207}]"
+          },
+          {
+            "input_id": 208,
+            "q": "SELECT 208 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":208}]"
+          },
+          {
+            "input_id": 209,
+            "q": "SELECT 209 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":209}]"
+          },
+          {
+            "input_id": 210,
+            "q": "SELECT 210 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":210}]"
+          },
+          {
+            "input_id": 211,
+            "q": "SELECT 211 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":211}]"
+          },
+          {
+            "input_id": 212,
+            "q": "SELECT 212 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":212}]"
+          },
+          {
+            "input_id": 213,
+            "q": "SELECT 213 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":213}]"
+          },
+          {
+            "input_id": 214,
+            "q": "SELECT 214 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":214}]"
+          },
+          {
+            "input_id": 215,
+            "q": "SELECT 215 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":215}]"
+          },
+          {
+            "input_id": 216,
+            "q": "SELECT 216 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":216}]"
+          },
+          {
+            "input_id": 217,
+            "q": "SELECT 217 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":217}]"
+          },
+          {
+            "input_id": 218,
+            "q": "SELECT 218 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":218}]"
+          },
+          {
+            "input_id": 219,
+            "q": "SELECT 219 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":219}]"
+          },
+          {
+            "input_id": 220,
+            "q": "SELECT 220 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":220}]"
+          },
+          {
+            "input_id": 221,
+            "q": "SELECT 221 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":221}]"
+          },
+          {
+            "input_id": 222,
+            "q": "SELECT 222 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":222}]"
+          },
+          {
+            "input_id": 223,
+            "q": "SELECT 223 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":223}]"
+          },
+          {
+            "input_id": 224,
+            "q": "SELECT 224 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":224}]"
+          },
+          {
+            "input_id": 225,
+            "q": "SELECT 225 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":225}]"
+          },
+          {
+            "input_id": 226,
+            "q": "SELECT 226 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":226}]"
+          },
+          {
+            "input_id": 227,
+            "q": "SELECT 227 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":227}]"
+          },
+          {
+            "input_id": 228,
+            "q": "SELECT 228 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":228}]"
+          },
+          {
+            "input_id": 229,
+            "q": "SELECT 229 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":229}]"
+          },
+          {
+            "input_id": 230,
+            "q": "SELECT 230 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":230}]"
+          },
+          {
+            "input_id": 231,
+            "q": "SELECT 231 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":231}]"
+          },
+          {
+            "input_id": 232,
+            "q": "SELECT 232 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":232}]"
+          },
+          {
+            "input_id": 233,
+            "q": "SELECT 233 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":233}]"
+          },
+          {
+            "input_id": 234,
+            "q": "SELECT 234 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":234}]"
+          },
+          {
+            "input_id": 235,
+            "q": "SELECT 235 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":235}]"
+          },
+          {
+            "input_id": 236,
+            "q": "SELECT 236 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":236}]"
+          },
+          {
+            "input_id": 237,
+            "q": "SELECT 237 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":237}]"
+          },
+          {
+            "input_id": 238,
+            "q": "SELECT 238 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":238}]"
+          },
+          {
+            "input_id": 239,
+            "q": "SELECT 239 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":239}]"
+          },
+          {
+            "input_id": 240,
+            "q": "SELECT 240 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":240}]"
+          },
+          {
+            "input_id": 241,
+            "q": "SELECT 241 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":241}]"
+          },
+          {
+            "input_id": 242,
+            "q": "SELECT 242 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":242}]"
+          },
+          {
+            "input_id": 243,
+            "q": "SELECT 243 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":243}]"
+          },
+          {
+            "input_id": 244,
+            "q": "SELECT 244 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":244}]"
+          },
+          {
+            "input_id": 245,
+            "q": "SELECT 245 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":245}]"
+          },
+          {
+            "input_id": 246,
+            "q": "SELECT 246 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":246}]"
+          },
+          {
+            "input_id": 247,
+            "q": "SELECT 247 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":247}]"
+          },
+          {
+            "input_id": 248,
+            "q": "SELECT 248 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":248}]"
+          },
+          {
+            "input_id": 249,
+            "q": "SELECT 249 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":249}]"
+          },
+          {
+            "input_id": 250,
+            "q": "SELECT 250 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":250}]"
+          },
+          {
+            "input_id": 251,
+            "q": "SELECT 251 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":251}]"
+          },
+          {
+            "input_id": 252,
+            "q": "SELECT 252 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":252}]"
+          },
+          {
+            "input_id": 253,
+            "q": "SELECT 253 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":253}]"
+          },
+          {
+            "input_id": 254,
+            "q": "SELECT 254 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":254}]"
+          },
+          {
+            "input_id": 255,
+            "q": "SELECT 255 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":255}]"
+          },
+          {
+            "input_id": 256,
+            "q": "SELECT 256 AS answer",
+            "status": 200,
+            "body": "[{\"answer\":256}]"
+          }
+        ]
+      }
+    },
+    {
+      "check": "heterogeneous bodies: SELECT, DDL/DML, nested dispatch, retained failure",
+      "ok": true,
+      "evidence": {
+        "sql": "WITH inputs(input_id,q) AS (VALUES (0, 'SELECT 42 AS answer'),(1, 'CREATE TABLE dispatch_writes (n INTEGER); INSERT INTO dispatch_writes VALUES (1), (2); UPDATE dispatch_writes SET n=3 WHERE n=2; DELETE FROM dispatch_writes WHERE n=1; SELECT n FROM dispatch_writes'),(2, 'WITH inputs AS (SELECT ''SELECT 73 AS nested_answer'' AS q),\n            fired AS MATERIALIZED (SELECT array_agg(http_post_form(\n              format(''http://127.0.0.1:{}/sql'', getenv(''DUCKSTACK_API_PORT'')),\n              MAP{}, MAP{''sql'': q})) AS arr FROM inputs)\n            SELECT item.status::INTEGER AS status, item->>''body'' AS body\n            FROM fired CROSS JOIN UNNEST(arr) AS receipt(item)'),(3, 'SELECT * FROM deliberately_missing_dispatch_table')),\n            fired AS MATERIALIZED (SELECT array_agg(struct_pack(\n              input_id := input_id, sql := q, response := http_post_form(\n              format('http://127.0.0.1:{}/sql', getenv('DUCKSTACK_API_PORT')),\n              MAP{}, MAP{'sql':q})) ORDER BY input_id) AS arr FROM inputs),\n            receipts AS (SELECT item FROM fired CROSS JOIN UNNEST(arr) AS receipt(item))\n            SELECT array_agg(item ORDER BY item.input_id) AS arr FROM receipts",
+        "receipts": [
+          {
+            "input_id": 0,
+            "sql": "SELECT 42 AS answer",
+            "response": {
+              "status": 200,
+              "reason": "OK",
+              "body": "[{\"answer\":42}]"
+            }
+          },
+          {
+            "input_id": 1,
+            "sql": "CREATE TABLE dispatch_writes (n INTEGER); INSERT INTO dispatch_writes VALUES (1), (2); UPDATE dispatch_writes SET n=3 WHERE n=2; DELETE FROM dispatch_writes WHERE n=1; SELECT n FROM dispatch_writes",
+            "response": {
+              "status": 200,
+              "reason": "OK",
+              "body": "[{\"n\":3}]"
+            }
+          },
+          {
+            "input_id": 2,
+            "sql": "WITH inputs AS (SELECT 'SELECT 73 AS nested_answer' AS q),\n            fired AS MATERIALIZED (SELECT array_agg(http_post_form(\n              format('http://127.0.0.1:{}/sql', getenv('DUCKSTACK_API_PORT')),\n              MAP{}, MAP{'sql': q})) AS arr FROM inputs)\n            SELECT item.status::INTEGER AS status, item->>'body' AS body\n            FROM fired CROSS JOIN UNNEST(arr) AS receipt(item)",
+            "response": {
+              "status": 200,
+              "reason": "OK",
+              "body": "[{\"status\":200,\"body\":\"[{\\\"nested_answer\\\":73}]\"}]"
+            }
+          },
+          {
+            "input_id": 3,
+            "sql": "SELECT * FROM deliberately_missing_dispatch_table",
+            "response": {
+              "status": 422,
+              "reason": "Unprocessable Content",
+              "body": "{\"detail\":[{\"loc\":[\"body\",\"sql\"],\"msg\":\"Invalid input for parameter\",\"type\":\"value_error\"}]}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "check": "declarative_ls: real readers, pruned traversal, retained errors",
+      "ok": true,
+      "evidence": {
+        "receipts": "/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/declarative_ls.json",
+        "sha256": "b9e4093cf5090c930d00827700f16acebf19db1c3ed3046eb29891abd820bcfd"
+      }
+    },
+    {
+      "check": "declarative_discover: real readers, pruned traversal, retained errors",
+      "ok": true,
+      "evidence": {
+        "receipts": "/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/declarative_discover.json",
+        "sha256": "b462f4b26ac800f8109f304ea986bcc63dd9cf71064ad5c926ad74bea3534756"
+      }
+    },
+    {
+      "check": "declarative_pipeline: real readers, pruned traversal, retained errors",
+      "ok": true,
+      "evidence": {
+        "receipts": "/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/declarative_pipeline.json",
+        "sha256": "e453ad78fe0aba30ee7e00d270a0a9533b39a2132e08ce9f88707c06532f1cb0"
+      }
+    },
+    {
+      "check": "all receipts survive outer cap, including failure after 100",
+      "ok": true,
+      "evidence": {
+        "all_receipts": "/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/wide-dispatch.json",
+        "sha256": "4cb9a7154f74e68d0596b147a8eb65079214dc6f17db2b9872e6f2c5238d247e",
+        "last_reader_receipt": {
+          "stage": "reader",
+          "input_key": "/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/wide/zz-invalid.json",
+          "sql": "SELECT * FROM read_json_objects('/Users/aloksubbarao/Desktop/quackpad/integrations/system_mcp/.review/candidate-08/fixtures/wide/zz-invalid.json', format := 'auto', ignore_errors := false)",
+          "status": 422,
+          "body": "{\"detail\":[{\"loc\":[\"query\",\"_\"],\"msg\":\"Invalid input for parameter\",\"type\":\"value_error\"}]}",
+          "raw_response": {
+            "status": 422,
+            "reason": "Unprocessable Content",
+            "body": "{\"detail\":[{\"loc\":[\"query\",\"_\"],\"msg\":\"Invalid input for parameter\",\"type\":\"value_error\"}]}"
+          }
+        }
+      }
+    },
+    {
+      "check": "read_conversations user messages grouped by hour",
+      "ok": true,
+      "evidence": {
+        "private_result_retained_locally": true,
+        "sha256": "f223ad393dbf70b18898c7f24936d9181474351669ef0471b0198a6cafafb5d6"
+      }
+    },
+    {
+      "check": "zero-argument reader includes local Claude and Codex",
+      "ok": true,
+      "evidence": [
+        {
+          "sources": [
+            "claude",
+            "codex"
+          ]
+        }
+      ]
+    },
+    {
+      "check": "SIGTERM restart",
+      "ok": true,
+      "evidence": [
+        {
+          "id": 1,
+          "value": "after"
+        }
+      ]
+    },
+    {
+      "check": "forced termination preserves newest commit",
+      "ok": true,
+      "evidence": [
+        {
+          "id": 1,
+          "value": "after"
+        },
+        {
+          "id": 3,
+          "value": "committed immediately before SIGKILL"
+        }
+      ]
+    }
+  ]
+}
