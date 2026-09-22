@@ -97,14 +97,15 @@ impl Engine {
             elapsed_ms: 0.0,
         };
         for (idx, span) in spans.iter().enumerate() {
-            let text = wrap(&self.target, &sql[span.start..span.end]);
+            let statement = &sql[span.start..span.end];
+            let text = wrap(&self.target, statement);
             let is_last = idx + 1 == spans.len();
             let outcome = if is_last {
                 self.query(&text, row_limit).map(Some)
             } else {
                 self.execute(&text).map(|_| None)
             }
-            .map_err(|m| clean_error(&self.target, m));
+            .map_err(|m| clean_error(&self.target, statement, m));
             match outcome {
                 Ok(rs) => {
                     resp.executed += 1;
@@ -397,6 +398,22 @@ mod tests {
         assert_eq!(rs.rows[0][0].as_deref(), Some("2024-01-02 03:04:05"));
         assert_eq!(rs.rows[0][1].as_deref(), Some("2024-01-02"));
         assert_eq!(rs.columns[2].type_name, "INTEGER[]");
+    }
+
+    #[test]
+    fn timestamptz_renders() {
+        let e = Engine::open_in_memory().unwrap();
+        let r = e.run("select timestamptz '2024-01-02 03:04:05+00' as t, now() as n", 5);
+        assert!(r.error.is_none(), "{:?}", r.error);
+        let rs = r.result.unwrap();
+        assert_eq!(rs.columns[0].type_name, "TIMESTAMPTZ");
+        assert!(rs.rows[0][0].as_deref().unwrap().starts_with("2024-01-02 03:04:05"), "{:?}", rs.rows[0]);
+        // Named zones (what an ICU-enabled server exports) must render too.
+        if e.connection().execute_batch("LOAD icu; SET TimeZone = 'America/Los_Angeles'").is_ok() {
+            let r = e.run("select timestamptz '2024-01-02 03:04:05+00' as t", 5);
+            assert!(r.error.is_none(), "{:?}", r.error);
+            assert_eq!(r.result.unwrap().rows[0][0].as_deref(), Some("2024-01-01 19:04:05-08:00"));
+        }
     }
 
     #[test]

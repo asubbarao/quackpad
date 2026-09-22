@@ -1,7 +1,9 @@
-//! Live diagnostics from DuckDB itself. Each statement is prepared (local
-//! session) or EXPLAINed (Quack server) without being executed, so parse
-//! errors, unknown tables/columns and wrong function arguments are reported
-//! exactly as a run would report them.
+//! Live diagnostics from the engine that will run the statement, without
+//! executing it: the local session prepares it, a Quack server EXPLAINs it,
+//! and Postgres/MySQL prepare it through their passthrough query function
+//! (which only issues a server-side PREPARE). Parse errors, unknown
+//! tables/columns and wrong function arguments are reported exactly as a run
+//! would report them.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -11,7 +13,7 @@ use regex::Regex;
 use serde::Serialize;
 
 use crate::engine::err_text;
-use crate::source::{clean_error, wrap, Target};
+use crate::source::{clean_error, first_word, returns_rows, strip_leading_comments, wrap, wrap_query, Remote, Target};
 use crate::split::{split_statements, utf16_offset, Span};
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
@@ -55,7 +57,7 @@ pub fn lint(conn: &Connection, target: &Target, sql: &str, cache: &mut LintCache
     let mut out = Vec::new();
     for (i, span) in spans.iter().enumerate() {
         let text = &sql[span.start..span.end];
-        if skipped(text) {
+        if skipped(target, text) {
             continue;
         }
         let key = (target.label(), text.to_string());
@@ -71,8 +73,9 @@ pub fn lint(conn: &Connection, target: &Target, sql: &str, cache: &mut LintCache
         if created_earlier(&message, &spans[..i], sql) {
             continue;
         }
-        let severity = if message.starts_with("Parser Error") { Severity::Error } else { Severity::Warning };
-        let (start, end) = locate(&message, sql, *span, matches!(target, Target::Remote { .. }));
+        let severity = if is_syntax_error(&message) { Severity::Error } else { Severity::Warning };
+        let explained = target.kind() == Some(Remote::Quack);
+        let (start, end) = locate(&message, sql, *span, explained);
         out.push(Diagnostic {
             severity,
             message: headline(&message),
@@ -83,46 +86,45 @@ pub fn lint(conn: &Connection, target: &Target, sql: &str, cache: &mut LintCache
     out
 }
 
+fn is_syntax_error(message: &str) -> bool {
+    message.starts_with("Parser Error")
+        || message.contains("syntax error")
+        || message.contains("You have an error in your SQL syntax")
+}
+
 fn check(conn: &Connection, target: &Target, text: &str) -> Result<(), String> {
-    match target {
-        Target::Local => conn.prepare(text).map(|_| ()).map_err(err_text),
-        Target::Remote { .. } => {
+    let fail = |e: duckdb::Error| clean_error(target, text, err_text(e));
+    match target.kind() {
+        None => conn.prepare(text).map(|_| ()).map_err(err_text),
+        // Binding quack_query_by_name runs the query on the server, so only an
+        // EXPLAIN is safe to send.
+        Some(Remote::Quack) => {
             let q = wrap(target, &format!("EXPLAIN {text}"));
-            let mut stmt = conn.prepare(&q).map_err(|e| clean_error(target, err_text(e)))?;
-            stmt.execute([]).map(|_| ()).map_err(|e| clean_error(target, err_text(e)))
+            let mut stmt = conn.prepare(&q).map_err(|e| clean_error(target, &format!("EXPLAIN {text}"), err_text(e)))?;
+            stmt.execute([]).map(|_| ()).map_err(|e| clean_error(target, &format!("EXPLAIN {text}"), err_text(e)))
         }
+        // Preparing postgres_query/mysql_query only prepares on the server.
+        Some(Remote::Postgres | Remote::Mysql) => conn.prepare(&wrap_query(target, text)).map(|_| ()).map_err(fail),
     }
 }
 
-fn first_word(text: &str) -> String {
-    let code = strip_leading_comments(text);
-    code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .find(|w| !w.is_empty())
-        .unwrap_or("")
-        .to_ascii_lowercase()
-}
-
-fn strip_leading_comments(mut s: &str) -> &str {
-    loop {
-        s = s.trim_start();
-        if let Some(rest) = s.strip_prefix("--") {
-            s = rest.split_once('\n').map_or("", |(_, r)| r);
-        } else if let Some(rest) = s.strip_prefix("/*") {
-            s = rest.split_once("*/").map_or("", |(_, r)| r);
-        } else {
-            return s;
-        }
-    }
-}
-
-fn skipped(text: &str) -> bool {
+fn skipped(target: &Target, text: &str) -> bool {
     // Binding a quack_* table function contacts the server, and EXPLAIN of an
     // EXPLAIN is pointless.
     let verb = first_word(text);
-    SKIPPED_VERBS.contains(&verb.as_str())
+    if SKIPPED_VERBS.contains(&verb.as_str())
         || verb == "explain"
         || verb == "summarize"
         || text.to_ascii_lowercase().contains("quack_")
+    {
+        return true;
+    }
+    match target.kind() {
+        // Only row-returning statements can be prepared through the query
+        // functions; anything else would be reported as "no fields returned".
+        Some(Remote::Postgres | Remote::Mysql) => !returns_rows(text),
+        _ => false,
+    }
 }
 
 fn missing_name_re() -> &'static Regex {
@@ -146,17 +148,51 @@ fn created_earlier(message: &str, before: &[Span], sql: &str) -> bool {
     before.iter().any(|s| re.is_match(strip_leading_comments(&sql[s.start..s.end])))
 }
 
-/// First line of the message plus DuckDB's hint lines, without the LINE/caret
-/// context (the editor shows the location itself).
+/// The message without the `LINE n:` excerpt and its caret line (the editor
+/// shows the location itself); hint lines are kept.
 fn headline(message: &str) -> String {
-    let body = message.split("\n\nLINE ").next().unwrap_or(message);
-    body.trim_end().to_string()
+    let mut out: Vec<&str> = Vec::new();
+    let mut skip_caret = false;
+    for line in message.lines() {
+        if skip_caret {
+            skip_caret = false;
+            if line.trim() == "^" {
+                continue;
+            }
+        }
+        if line.starts_with("LINE ") {
+            skip_caret = true;
+            continue;
+        }
+        out.push(line);
+    }
+    let mut text = out.join("\n");
+    while text.contains("\n\n\n") {
+        text = text.replace("\n\n\n", "\n\n");
+    }
+    text.trim_end().to_string()
 }
 
-/// Byte range of the offending token, from DuckDB's `LINE n:` + caret context.
-/// Falls back to the whole statement.
+fn quoted_re() -> &'static [Regex; 2] {
+    static RE: OnceLock<[Regex; 2]> = OnceLock::new();
+    RE.get_or_init(|| {
+        [
+            // MySQL: ... near 'selec 1' at line 1
+            Regex::new(r"near '((?s).*?)' at line (\d+)").unwrap(),
+            // A quoted name in the message: column "x", column 'x', Table 'db.x'
+            Regex::new(r#"(?:column|table|function|name|identifier|relation)\s+["'`]([^"'`]+)["'`]"#).unwrap(),
+        ]
+    })
+}
+
+/// Byte range of the offending token: DuckDB/Postgres `LINE n:` + caret,
+/// MySQL's `near '...' at line n`, or the first word-boundary match of a name
+/// quoted in the message. Falls back to the whole statement.
 fn locate(message: &str, sql: &str, span: Span, explained: bool) -> (usize, usize) {
     let whole = (span.start, span.end);
+    if !message.lines().any(|l| l.starts_with("LINE ")) {
+        return locate_by_text(message, sql, span).unwrap_or(whole);
+    }
     let lines: Vec<&str> = message.lines().collect();
     let Some(li) = lines.iter().rposition(|l| l.starts_with("LINE ")) else { return whole };
     let header = lines[li];
@@ -211,6 +247,23 @@ fn locate(message: &str, sql: &str, span: Span, explained: bool) -> (usize, usiz
         .max(line[at..].chars().next().map_or(0, char::len_utf8));
     let start = span.start + line_start + at;
     (start, start + token_len)
+}
+
+fn locate_by_text(message: &str, sql: &str, span: Span) -> Option<(usize, usize)> {
+    let stmt = &sql[span.start..span.end];
+    let [near, quoted] = quoted_re();
+    if let Some(c) = near.captures(message) {
+        let text = c[1].trim_end();
+        let line_no: usize = c[2].parse().ok()?;
+        let line_start = stmt.split_inclusive('\n').take(line_no - 1).map(str::len).sum::<usize>();
+        let at = stmt[line_start..].find(text).map(|i| line_start + i)?;
+        let len = text.find(|ch: char| ch.is_whitespace()).unwrap_or(text.len()).max(1);
+        return Some((span.start + at, span.start + at + len));
+    }
+    let name = quoted.captures(message)?[1].rsplit('.').next()?.to_string();
+    let word = Regex::new(&format!(r#"(?i)(^|[^\w"`])["`]?({})["`]?($|[^\w])"#, regex::escape(&name))).ok()?;
+    let m = word.captures(stmt)?.get(2)?;
+    Some((span.start + m.start(), span.start + m.end()))
 }
 
 #[cfg(test)]
@@ -334,6 +387,20 @@ mod tests {
         assert_eq!(lint(e.connection(), &Target::Local, sql, &mut cache).len(), 1, "cached");
         cache.clear();
         assert!(lint(e.connection(), &Target::Local, sql, &mut cache).is_empty());
+    }
+
+    #[test]
+    fn locates_without_line_context() {
+        let sql = "select 1;\nselect a,\n  nope from t";
+        let spans = split_statements(sql);
+        let (s, e) = locate("Unknown column 'nope' in 'SELECT'", sql, spans[1], false);
+        assert_eq!(&sql[s..e], "nope");
+        let sql = "select 1;\nselec 1";
+        let spans = split_statements(sql);
+        let (s, e) = locate("You have an error in your SQL syntax; check the manual that corresponds to your MariaDB server version for the right syntax to use near 'selec 1' at line 1", sql, spans[1], false);
+        assert_eq!(&sql[s..e], "selec");
+        let (s, e) = locate("something else entirely", sql, spans[1], false);
+        assert_eq!(&sql[s..e], "selec 1");
     }
 
     #[test]

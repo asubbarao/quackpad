@@ -11,6 +11,3 @@ quackpad-core = { path = "../core" }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Loopback-only control server for the agent interface. Blocking and tiny, so
-# it runs on its own thread without dragging an async runtime into the app.
-tiny_http = "0.12"
