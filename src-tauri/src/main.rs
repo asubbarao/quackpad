@@ -1,21 +1,33 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod agent;
+mod bridge;
+mod canvas;
+mod communication;
+mod assistant;
+mod workspace;
+mod pads;
+mod agent_sessions;
+mod extension_browser;
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{channel, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use quackpad_core::catalog::{read_catalog, Catalog, FunctionInfo};
-use quackpad_core::engine::{Engine, InterruptHandleRef, RunResponse};
+use quackpad_core::engine::{Engine, InterruptHandleRef, RunError, RunResponse};
 use quackpad_core::ext_index::{self, ExtIndex, ExtRef};
 use quackpad_core::lint::{lint, Diagnostic, LintCache};
-use quackpad_core::source::{passthrough_func, remote_databases, Target};
+use quackpad_core::source::{passthrough_func, remote_databases, sql_string, Target};
+use quackpad_core::store::Store;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{path::BaseDirectory, AppHandle, Emitter, Manager, State};
+
+use agent::AgentStatus;
 
 const DEFAULT_STARTUP_SQL: &str = "\
 -- Runs locally every time Quackpad starts or reconnects (Cmd+Shift+R).
@@ -26,42 +38,131 @@ const DEFAULT_STARTUP_SQL: &str = "\
 -- reads the server's catalog. Cmd+Shift+T switches between the server and
 -- the local session.
 --
--- INSTALL quack; LOAD quack;
+-- LOAD quack;
 -- CREATE SECRET (TYPE quack, TOKEN 'your-token');
 -- ATTACH 'quack:localhost' AS remote;
 ";
 
 const DEFAULT_PAGE: &str = "select 42 as answer;\n";
 const INDEX_CHILD_TIMEOUT: Duration = Duration::from_secs(180);
+/// The app's own database: canvases, their runs and approvals, the command
+/// queues and the routes that serve them. One owner — `Store` — because DuckDB
+/// locks the file and a second open of the same path is a different database.
+const STORE_FILE: &str = "store.duckdb";
+
+/// Finder-launched macOS apps do not receive the user's shell initialization,
+/// so a Node installed through NVM is invisible to ShellFS's `popen()`. Keep
+/// the inherited path first and append only existing executable directories.
+fn restore_user_command_path() {
+    let mut paths: Vec<PathBuf> = std::env::var_os("PATH")
+        .as_deref()
+        .map(std::env::split_paths)
+        .map(Iterator::collect)
+        .unwrap_or_default();
+    let mut candidates = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        candidates.push(home.join(".local/bin"));
+        let nvm = home.join(".nvm/versions/node");
+        if let Ok(entries) = std::fs::read_dir(nvm) {
+            let mut nodes: Vec<PathBuf> = entries.flatten().map(|entry| entry.path().join("bin")).collect();
+            nodes.sort();
+            candidates.extend(nodes);
+        }
+    }
+    for candidate in candidates {
+        if candidate.join("npx").is_file() && !paths.iter().any(|path| path == &candidate) {
+            paths.push(candidate);
+        }
+    }
+    if let Ok(path) = std::env::join_paths(paths) {
+        std::env::set_var("PATH", path);
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
-struct Settings {
+pub struct Settings {
     row_limit: usize,
     /// Extra community extensions to index besides the installed ones.
     community_extensions: Vec<String>,
     index_parallelism: usize,
-    /// "auto" (first Quack-attached database, else local), "local", or a
-    /// database name.
+    /// "auto" (first Quack-attached database, else local), "local", or a name.
     target: String,
+    /// SQL workspace budget shared by all pad connections, excluding Ollama.
+    memory_limit: String,
+    max_concurrent_pads: usize,
+    public_base_url: Option<String>,
+    /// A quackapi build to load by path, when it is not in `~/.duckdb/extensions`.
+    quackapi_path: Option<String>,
+    /// Optional reviewed agent_data build. Otherwise use the installed extension.
+    agent_data_path: Option<String>,
+    /// Pins the agent interface's port instead of taking the first free one.
+    agent_port: Option<u16>,
+    ducklake_path: Option<String>,
+    ollama_url: String,
+    ollama_model: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { row_limit: 100_000, community_extensions: vec![], index_parallelism: 8, target: "auto".into() }
+        Self {
+            row_limit: 100_000,
+            community_extensions: vec![],
+            index_parallelism: 8,
+            target: "auto".into(),
+            memory_limit: "4GiB".into(),
+            max_concurrent_pads: 2,
+            public_base_url: None,
+            quackapi_path: None,
+            agent_data_path: None,
+            agent_port: None,
+            ducklake_path: None,
+            ollama_url: "http://127.0.0.1:11434".into(),
+            ollama_model: "qwen2.5-coder:1.5b".into(),
+        }
     }
 }
 
-enum Job {
+impl Settings {
+    fn load(dir: &Path) -> Self {
+        read_json(&dir.join("settings.json")).unwrap_or_default()
+    }
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+fn read_or(dir: &Path, name: &str, default: &str) -> String {
+    std::fs::read_to_string(dir.join(name)).unwrap_or_else(|_| default.to_string())
+}
+
+/// One statement batch, plus the two things a run is answerable for: the
+/// identity a cancel can name, and the target it was submitted against.
+pub struct RunJob {
+    pub sql: String,
+    pub limit: usize,
+    pub run_id: Option<String>,
+    /// Applied inside the same operation that runs the statements, so a target
+    /// change racing with a queued run cannot send it somewhere else.
+    pub target: Option<String>,
+}
+
+pub enum Job {
     /// Runs the startup SQL locally, then selects the run target.
     Startup(String, String, Sender<RunResponse>),
-    Run(String, usize, Sender<RunResponse>),
+    Run(RunJob, Sender<RunResponse>),
     /// Attaching always happens in the local session, whatever the run target
     /// is. An ATTACH is what creates the local handle to a server, so sending
     /// one through a passthrough wrapper would attach it on the far side.
     Connect(String, Sender<RunResponse>),
     Catalog(Sender<Catalog>),
-    SetTarget(String, Sender<Result<(), String>>),
+    /// Replies with the label of the target that ended up selected.
+    SetTarget(String, Sender<Result<String, String>>),
     /// Lint request tagged with its generation; stale ones are skipped.
     Lint(u64, String, Sender<Option<Vec<Diagnostic>>>),
 }
@@ -69,6 +170,12 @@ enum Job {
 /// Picks where statements run. `local` is attach mode; naming a database is
 /// passthrough mode, which only databases with an execution function can do.
 fn resolve_target(engine: &Engine, wanted: &str) -> Result<Target, String> {
+    // A Quack URI is a direct execution target; it needs no attached catalog.
+    // Authentication comes from the session's scoped Quack secret.
+    if wanted.starts_with("quack:") {
+        engine.connection().execute_batch("LOAD quack").map_err(|e| e.to_string())?;
+        return Ok(Target::Remote { db: wanted.to_string(), func: "quack_query".into() });
+    }
     let remotes = remote_databases(engine.connection());
     match wanted {
         "local" => Ok(Target::Local),
@@ -87,18 +194,55 @@ fn resolve_target(engine: &Engine, wanted: &str) -> Result<Target, String> {
     }
 }
 
-struct Session {
+/// Adds a note that belongs to no statement, unless the run already failed.
+fn note(report: &mut RunResponse, message: String) {
+    if report.error.is_none() {
+        report.error = Some(RunError { message, statement_index: report.statement_count, start: 0, end: 0 });
+    }
+}
+
+/// The answer for a run that was never executed, so the caller gets a verdict
+/// rather than silence.
+fn refused(engine: &Engine, message: String) -> RunResponse {
+    let mut response = RunResponse {
+        target: engine.target().label(),
+        statement_count: 0,
+        executed: 0,
+        result: None,
+        error: None,
+        interrupted: false,
+        elapsed_ms: 0.0,
+    };
+    note(&mut response, message);
+    response
+}
+
+pub struct Session {
     jobs: Sender<Job>,
     interrupt: InterruptHandleRef,
     /// Newest lint generation the editor asked for.
     lint_gen: Arc<AtomicU64>,
+    /// The run the session is inside, if any. Published by the worker around
+    /// the statement itself, so a cancel can tell "stop this run" from "stop
+    /// whatever is running".
+    current_run: Arc<Mutex<Option<String>>>,
 }
 
-struct AppState {
+pub struct AppState {
+    workspace: workspace::Workspace,
+    agent_data_bundled_path: Option<PathBuf>,
     dir: PathBuf,
     session: Mutex<Option<Session>>,
     startup_report: Mutex<Option<RunResponse>>,
     indexing: Mutex<bool>,
+    /// The app's metadata database. Absent when it could not be opened: the
+    /// editor still works, the canvases do not.
+    store: Option<Store>,
+    /// The control surface, and what to say when there isn't one.
+    agent: Option<agent::Agent>,
+    agent_status: AgentStatus,
+    /// The label statements last went to, captured into every canvas run.
+    last_target: Mutex<String>,
 }
 
 impl AppState {
@@ -107,32 +251,49 @@ impl AppState {
     }
 
     fn settings(&self) -> Settings {
-        std::fs::read_to_string(self.path("settings.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        Settings::load(&self.dir)
     }
 
     fn read_or(&self, name: &str, default: &str) -> String {
-        std::fs::read_to_string(self.path(name)).unwrap_or_else(|_| default.to_string())
+        read_or(&self.dir, name, default)
     }
 
     fn jobs(&self) -> Result<Sender<Job>, String> {
-        self.session
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|s| s.jobs.clone())
-            .ok_or_else(|| "no session".to_string())
+        let session = self.session.lock().unwrap();
+        session.as_ref().map(|s| s.jobs.clone()).ok_or_else(|| "no session".to_string())
     }
 }
 
+/// Sends a job to the session thread and waits for its answer. Blocks for as
+/// long as the statement does; only call this off the UI and async threads.
+fn ask<T, F: FnOnce(Sender<T>) -> Job>(app: &AppHandle, make: F) -> Result<T, String> {
+    let jobs = app.state::<AppState>().jobs()?;
+    let (tx, rx) = channel();
+    jobs.send(make(tx)).map_err(|e| e.to_string())?;
+    rx.recv().map_err(|_| "session ended".to_string())
+}
+
+/// The same handoff for a `#[tauri::command]`, off the async runtime.
+async fn ask_async<T, F>(app: &AppHandle, make: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(Sender<T>) -> Job + Send + 'static,
+{
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || ask(&app, make)).await.map_err(|e| e.to_string())?
+}
+
 /// Starts a fresh DuckDB session on its own thread and runs the startup SQL.
-fn start_session(state: &AppState) -> Result<RunResponse, String> {
-    let mut engine = Engine::open_in_memory().map_err(|e| e.to_string())?;
+fn start_session(app: &AppHandle) -> Result<RunResponse, String> {
+    let state = app.state::<AppState>();
+    let settings = state.settings();
+    let mut engine = Engine::from_connection(state.workspace.connection()?);
     let interrupt = InterruptHandleRef(engine.interrupt_handle());
     let lint_gen = Arc::new(AtomicU64::new(0));
     let latest_lint = lint_gen.clone();
+    let current_run = Arc::new(Mutex::new(None::<String>));
+    let running = current_run.clone();
+    let memory_limit = settings.memory_limit.clone();
     let (tx, rx) = channel::<Job>();
     std::thread::Builder::new()
         .name("duckdb-session".into())
@@ -146,24 +307,44 @@ fn start_session(state: &AppState) -> Result<RunResponse, String> {
                 match job {
                     Job::Startup(sql, wanted, reply) => {
                         engine.set_target(Target::Local);
+                        let limited = engine
+                            .connection()
+                            .execute_batch(&format!("SET memory_limit = {}", sql_string(&memory_limit)))
+                            .map_err(|e| format!("memory_limit {memory_limit}: {e}"));
                         let mut report = engine.run(&sql, 100);
+                        if let Err(e) = limited {
+                            note(&mut report, e);
+                        }
                         match resolve_target(&engine, &wanted) {
                             Ok(t) => engine.set_target(t),
-                            Err(e) if report.error.is_none() => {
-                                report.error = Some(quackpad_core::engine::RunError {
-                                    message: format!("run target: {e}; using local"),
-                                    statement_index: report.statement_count,
-                                    start: 0,
-                                    end: 0,
-                                });
-                            }
-                            Err(_) => {}
+                            Err(e) => note(&mut report, format!("run target: {e}; using local")),
                         }
                         report.target = engine.target().label();
                         let _ = reply.send(report);
                     }
-                    Job::Run(sql, limit, reply) => {
-                        let _ = reply.send(engine.run(&sql, limit));
+                    Job::Run(job, reply) => {
+                        let previous = engine.target().clone();
+                        let asked = job.target.as_deref().map(|t| resolve_target(&engine, t));
+                        let response = match asked {
+                            // The run named a target that is not there any
+                            // more; somewhere else is a different answer.
+                            Some(Err(e)) => refused(&engine, e),
+                            resolved => {
+                                if let Some(Ok(t)) = resolved {
+                                    engine.set_target(t);
+                                }
+                                // The identity is published around the
+                                // statement only: a cancel arriving before or
+                                // after this window has nothing of that name
+                                // to stop, which is correct.
+                                *running.lock().unwrap() = job.run_id.clone();
+                                let response = engine.run(&job.sql, job.limit);
+                                *running.lock().unwrap() = None;
+                                engine.set_target(previous);
+                                response
+                            }
+                        };
+                        let _ = reply.send(response);
                     }
                     Job::Connect(sql, reply) => {
                         let previous = engine.target().clone();
@@ -176,8 +357,11 @@ fn start_session(state: &AppState) -> Result<RunResponse, String> {
                         let _ = reply.send(read_catalog(engine.connection(), engine.target()));
                     }
                     Job::SetTarget(wanted, reply) => {
-                        let r = resolve_target(&engine, &wanted).map(|t| engine.set_target(t));
-                        let _ = reply.send(r);
+                        let resolved = resolve_target(&engine, &wanted);
+                        let _ = reply.send(resolved.map(|t| {
+                            engine.set_target(t);
+                            engine.target().label()
+                        }));
                     }
                     Job::Lint(generation, sql, reply) => {
                         let result = (generation >= latest_lint.load(Ordering::SeqCst))
@@ -191,91 +375,95 @@ fn start_session(state: &AppState) -> Result<RunResponse, String> {
 
     // Replacing the old session drops its sender, which ends its thread once
     // any in-flight job finishes.
-    let old = state.session.lock().unwrap().replace(Session { jobs: tx.clone(), interrupt, lint_gen });
-    if let Some(old) = old {
+    let session = Session { jobs: tx.clone(), interrupt, lint_gen, current_run };
+    if let Some(old) = state.session.lock().unwrap().replace(session) {
         old.interrupt.interrupt();
     }
-
-    let startup = state.read_or("startup.sql", DEFAULT_STARTUP_SQL);
     let (rtx, rrx) = channel();
-    tx.send(Job::Startup(startup, state.settings().target, rtx)).map_err(|e| e.to_string())?;
+    let startup = state.read_or("startup.sql", DEFAULT_STARTUP_SQL);
+    tx.send(Job::Startup(startup, settings.target, rtx)).map_err(|e| e.to_string())?;
     let report = rrx.recv().map_err(|e| e.to_string())?;
     *state.startup_report.lock().unwrap() = Some(report.clone());
+    *state.last_target.lock().unwrap() = report.target.clone();
+    bridge::mirror_session(&state, &report.target);
     Ok(report)
 }
 
+/// Remembers the choice for the next launch. The resolved label is what runs
+/// are recorded against; this is the wish ("auto") the person expressed.
+fn remember_target(state: &AppState, target: &str) -> Result<(), String> {
+    let path = state.path("settings.json");
+    let mut settings: serde_json::Value = read_json(&path).unwrap_or_else(|| serde_json::json!({}));
+    settings["target"] = serde_json::Value::String(target.to_string());
+    let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())
+}
+
+/// Write-then-rename so a crash mid-save never leaves a truncated page.
+fn write_text_file(state: &AppState, file: &str, text: &str) -> Result<(), String> {
+    let tmp = state.path(&format!("{file}.tmp"));
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, state.path(file)).map_err(|e| e.to_string())
+}
+
+//===========================================================================
+// The window's commands
+//===========================================================================
+
 #[tauri::command]
-async fn run_sql(state: State<'_, AppState>, sql: String) -> Result<RunResponse, String> {
-    let jobs = state.jobs()?;
-    let limit = state.settings().row_limit;
-    let (tx, rx) = channel();
-    jobs.send(Job::Run(sql, limit, tx)).map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|_| "session ended".to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+async fn run_sql(app: AppHandle, sql: String) -> Result<RunResponse, String> {
+    let limit = app.state::<AppState>().settings().row_limit;
+    ask_async(&app, move |tx| Job::Run(RunJob { sql, limit, run_id: None, target: None }, tx)).await
 }
 
 #[tauri::command]
-async fn set_target(state: State<'_, AppState>, target: String) -> Result<(), String> {
-    let jobs = state.jobs()?;
-    let (tx, rx) = channel();
-    jobs.send(Job::SetTarget(target.clone(), tx)).map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|_| "session ended".to_string()))
-        .await
-        .map_err(|e| e.to_string())???;
-    // Remember the choice for the next launch.
-    let mut settings: serde_json::Value = std::fs::read_to_string(state.path("settings.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
-    settings["target"] = serde_json::Value::String(target);
-    let text = serde_json::to_string_pretty(&settings).map_err(|e| e.to_string())?;
-    std::fs::write(state.path("settings.json"), text).map_err(|e| e.to_string())
+async fn set_target(app: AppHandle, target: String) -> Result<(), String> {
+    let wanted = target.clone();
+    let label = ask_async(&app, move |tx| Job::SetTarget(wanted, tx)).await??;
+    let state = app.state::<AppState>();
+    *state.last_target.lock().unwrap() = label.clone();
+    bridge::mirror_target(&state, &label);
+    remember_target(&state, &target)
 }
 
 /// Returns None when a newer lint request superseded this one.
 #[tauri::command]
-async fn lint_sql(state: State<'_, AppState>, generation: u64, sql: String) -> Result<Option<Vec<Diagnostic>>, String> {
-    let (jobs, lint_gen) = {
+async fn lint_sql(app: AppHandle, generation: u64, sql: String) -> Result<Option<Vec<Diagnostic>>, String> {
+    {
+        let state = app.state::<AppState>();
         let session = state.session.lock().unwrap();
-        let s = session.as_ref().ok_or("no session")?;
-        (s.jobs.clone(), s.lint_gen.clone())
-    };
-    lint_gen.fetch_max(generation, Ordering::SeqCst);
-    let (tx, rx) = channel();
-    jobs.send(Job::Lint(generation, sql, tx)).map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|_| "session ended".to_string()))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn cancel(state: State<'_, AppState>) {
-    if let Some(s) = state.session.lock().unwrap().as_ref() {
-        s.interrupt.interrupt();
+        session.as_ref().ok_or("no session")?.lint_gen.fetch_max(generation, Ordering::SeqCst);
     }
+    ask_async(&app, move |tx| Job::Lint(generation, sql, tx)).await
+}
+
+/// Cmd+.: stop whatever is running now, without naming it. Same path as an
+/// agent's `/cancel`, so a canvas run is recorded as cancelled rather than as
+/// a statement that happened to fail with an interrupt.
+#[tauri::command]
+fn cancel(app: AppHandle) {
+    let _ = bridge::cancel(&app, None);
 }
 
 #[tauri::command]
-async fn get_catalog(state: State<'_, AppState>) -> Result<Catalog, String> {
-    let jobs = state.jobs()?;
-    let (tx, rx) = channel();
-    jobs.send(Job::Catalog(tx)).map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || rx.recv().map_err(|_| "session ended".to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+async fn get_catalog(app: AppHandle) -> Result<Catalog, String> {
+    ask_async(&app, Job::Catalog).await
 }
 
 #[tauri::command]
 async fn reconnect(app: AppHandle) -> Result<RunResponse, String> {
-    tauri::async_runtime::spawn_blocking(move || start_session(&app.state::<AppState>()))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || start_session(&app)).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 fn startup_report(state: State<'_, AppState>) -> Option<RunResponse> {
     state.startup_report.lock().unwrap().clone()
+}
+
+/// What the app can say about its control surface, failure included.
+#[tauri::command]
+fn agent_status(state: State<'_, AppState>) -> AgentStatus {
+    state.agent_status.clone()
 }
 
 #[tauri::command]
@@ -288,20 +476,17 @@ fn load_text(state: State<'_, AppState>, name: String) -> Result<String, String>
 }
 
 #[tauri::command]
-fn save_text(state: State<'_, AppState>, name: String, text: String) -> Result<(), String> {
-    let file = match name.as_str() {
-        "page" => "page.sql",
-        "startup" => "startup.sql",
-        _ => return Err(format!("unknown file {name}")),
-    };
-    write_text_file(&state, file, &text)
-}
-
-/// Write-then-rename so a crash mid-save never leaves a truncated page.
-fn write_text_file(state: &AppState, file: &str, text: &str) -> Result<(), String> {
-    let tmp = state.path(&format!("{file}.tmp"));
-    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, state.path(file)).map_err(|e| e.to_string())
+fn save_text(app: AppHandle, name: String, text: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    match name.as_str() {
+        "page" => {
+            write_text_file(&state, "page.sql", &text)?;
+            bridge::mirror_page(&state, &text);
+            Ok(())
+        }
+        "startup" => write_text_file(&state, "startup.sql", &text),
+        _ => Err(format!("unknown file {name}")),
+    }
 }
 
 #[derive(Serialize)]
@@ -315,13 +500,17 @@ fn app_info(state: State<'_, AppState>) -> AppInfo {
     AppInfo { config_dir: state.dir.display().to_string(), duckdb_version: ext_index::duckdb_version() }
 }
 
+//===========================================================================
+// The extension index
+//===========================================================================
+
 fn index_file(state: &AppState) -> PathBuf {
     state.path(&format!("extension-index-{}.json", ext_index::duckdb_version()))
 }
 
 #[tauri::command]
 fn get_ext_index(state: State<'_, AppState>) -> Option<ExtIndex> {
-    std::fs::read_to_string(index_file(&state)).ok().and_then(|s| serde_json::from_str(&s).ok())
+    read_json(&index_file(&state))
 }
 
 #[derive(Serialize, Clone)]
@@ -384,7 +573,9 @@ fn build_index(app: &AppHandle, state: &AppState, all_community: bool) -> Result
     Ok(idx)
 }
 
-fn index_in_child(exe: &std::path::Path, ext: &ExtRef) -> Result<Vec<FunctionInfo>, String> {
+/// Each extension is indexed in a child process, so a third-party extension
+/// that crashes on load cannot take the editor down with it.
+fn index_in_child(exe: &Path, ext: &ExtRef) -> Result<Vec<FunctionInfo>, String> {
     let mut cmd = Command::new(exe);
     cmd.arg("--index-extension").arg(&ext.name);
     if let Some(repo) = &ext.repo {
@@ -423,9 +614,48 @@ fn index_in_child(exe: &std::path::Path, ext: &ExtRef) -> Result<Vec<FunctionInf
     }
 }
 
-fn remove_files(a: &std::path::Path, b: &std::path::Path) {
+fn remove_files(a: &Path, b: &Path) {
     let _ = std::fs::remove_file(a);
     let _ = std::fs::remove_file(b);
+}
+
+/// Where the app's state lives: the OS config directory, unless
+/// `QUACKPAD_CONFIG_DIR` explicitly names another one.
+///
+/// The override is for booting a throwaway app beside someone's real one — a
+/// smoke test that opened the usual directory would take the lock on their
+/// store and rewrite their `agent.json`. Only an absolute path is honoured,
+/// and an unusable one stops the app rather than quietly falling back to the
+/// directory the override existed to stay out of.
+fn config_dir(default: PathBuf, named: Option<OsString>) -> std::io::Result<PathBuf> {
+    let Some(named) = named.filter(|value| !value.is_empty()) else {
+        return Ok(default);
+    };
+    let dir = PathBuf::from(named);
+    if dir.is_absolute() {
+        Ok(dir)
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("QUACKPAD_CONFIG_DIR must be an absolute path, not {}", dir.display()),
+        ))
+    }
+}
+
+/// Development builds may explicitly opt in for a locally compiled extension.
+/// Signed-extension enforcement is the default, including every release build.
+fn store_config(settings: &Settings) -> duckdb::Result<duckdb::Config> {
+    let mut config = duckdb::Config::default().max_memory(&settings.memory_limit)?;
+    if let Ok(path) = std::env::var("QUACKPAD_EXTENSION_DIR") {
+        config = config.with("extension_directory", path)?;
+    }
+    if cfg!(debug_assertions)
+        && std::env::var("QUACKPAD_ALLOW_UNSIGNED_EXTENSIONS").as_deref() == Ok("1")
+    {
+        config.allow_unsigned_extensions()
+    } else {
+        Ok(config)
+    }
 }
 
 fn main() {
@@ -434,26 +664,88 @@ fn main() {
         std::process::exit(ext_index::child_main(&args[2..]));
     }
 
-    tauri::Builder::default()
+    restore_user_command_path();
+
+    let profile_dir = std::env::var_os("QUACKPAD_CONFIG_DIR").map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support/dev.quackpad.app")));
+    if let Some(dir) = profile_dir {
+        let path = dir.join(STORE_FILE);
+        if path.is_file() {
+            if let Err(error) = duckdb::Connection::open(&path) {
+                if error.to_string().contains("Could not set lock") {
+                    eprintln!("quackpad: this test profile is already open; use its existing window");
+                    return;
+                }
+            }
+        }
+    }
+
+    let mut builder = tauri::Builder::default();
+    // The normal app owns one store/workspace. A second launch should bring
+    // that window forward before it reaches the DuckDB file locks.
+    // Isolated test profiles use QUACKPAD_CONFIG_DIR and may coexist with the
+    // person's normal app, so they deliberately bypass the global singleton.
+    if std::env::var_os("QUACKPAD_CONFIG_DIR").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") { let _ = window.set_focus(); }
+        }));
+    }
+    builder
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let dir = app.path().app_config_dir()?;
+            let dir = config_dir(app.path().app_config_dir()?, std::env::var_os("QUACKPAD_CONFIG_DIR"))?;
             std::fs::create_dir_all(&dir)?;
+            let settings = Settings::load(&dir);
+
+            // The store owns the database file. The agent interface, the
+            // command queues and the routes are further connections to that
+            // same instance, never a second open of the path.
+            let mut history = quackpad_core::HistoryConfig::for_store(&dir.join(STORE_FILE));
+            history.extension_path = settings.ducklake_path.as_ref().map(PathBuf::from);
+            let store = Store::open_with_history(&dir.join(STORE_FILE), store_config(&settings)?, history)
+                .inspect_err(|e| eprintln!("quackpad: could not open {STORE_FILE}: {e}"))
+                .ok();
+            // A run this process did not accept is not run on its behalf.
+            // `Store::open` has already turned what was in flight into
+            // `unknown`; what never started is closed here.
+            if let Some(store) = &store {
+                for run in store.list_pending_runs().unwrap_or_default() {
+                    let _ = store.request_cancel(&run.id);
+                }
+            }
+            // Failing to serve the control surface must not stop the editor
+            // opening, and must not take the canvases with it: they live in the
+            // store, which is already open.
+            let started = store
+                .as_ref()
+                .ok_or_else(|| format!("{STORE_FILE} is not open"))
+                .and_then(|store| agent::start(&dir, &settings, store));
+            let (agent, agent_status) = match started {
+                Ok(agent) => {
+                    let status = agent.status();
+                    (Some(agent), status)
+                }
+                Err(e) => (None, agent::report_failure(&dir, &e)),
+            };
+
             app.manage(AppState {
+                workspace: workspace::Workspace::open(&dir.join("workspace.duckdb"), store_config(&settings)?, settings.max_concurrent_pads)?,
+                agent_data_bundled_path: app.path().resolve("resources/extensions/agent_data.duckdb_extension", BaseDirectory::Resource).ok(),
+                last_target: Mutex::new(settings.target.clone()),
                 dir,
                 session: Mutex::new(None),
                 startup_report: Mutex::new(None),
                 indexing: Mutex::new(false),
+                store,
+                agent,
+                agent_status,
             });
-            // The control server is how an agent reaches this session. Failing
-            // to start it must not stop the editor from opening.
-            match agent::start(app.handle()) {
-                Ok(url) => eprintln!("quackpad agent listening on {url}"),
-                Err(e) => eprintln!("quackpad agent did not start: {e}"),
+            if let Err(e) = bridge::start(app.handle()) {
+                eprintln!("quackpad: the dispatcher did not start: {e}");
             }
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                let state = handle.state::<AppState>();
-                let report = start_session(&state);
+                let report = start_session(&handle);
                 let _ = handle.emit("session-ready", report.ok());
             });
             Ok(())
@@ -466,12 +758,48 @@ fn main() {
             get_catalog,
             reconnect,
             startup_report,
+            agent_status,
             load_text,
             save_text,
             app_info,
             get_ext_index,
-            rebuild_ext_index
+            assistant::repair_sql,
+            pads::pad_action,
+            communication::canvas_messages,
+            communication::canvas_send_message,
+            communication::canvas_acknowledgements,
+            rebuild_ext_index,
+            canvas::canvas_list,
+            canvas::canvas_create,
+            canvas::canvas_get,
+            canvas::canvas_save,
+            canvas::canvas_run,
+            canvas::canvas_cancel,
+            canvas::canvas_runs,
+            canvas::canvas_approve,
+            canvas::canvas_reviews,
+            canvas::canvas_proposals,
+            canvas::canvas_approve_proposal,
+            canvas::canvas_focus
         ])
         .run(tauri::generate_context!())
         .expect("error while running Quackpad");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_config_directory_is_overridden_only_when_one_is_named() {
+        let theirs = PathBuf::from("/Users/someone/Library/Application Support/quackpad");
+        assert_eq!(config_dir(theirs.clone(), None).unwrap(), theirs);
+        // An empty variable is not a request to put the app state in "".
+        assert_eq!(config_dir(theirs.clone(), Some(OsString::new())).unwrap(), theirs);
+        let mine = PathBuf::from("/tmp/quackpad-smoke");
+        assert_eq!(config_dir(theirs.clone(), Some(mine.clone().into())).unwrap(), mine);
+        // Relative would resolve against whatever directory the app was
+        // launched from, which is not a place anyone chose.
+        assert!(config_dir(theirs, Some(OsString::from("quackpad-smoke"))).is_err());
+    }
 }

@@ -84,6 +84,10 @@ export class ResultGrid {
     return !!this.data;
   }
 
+  selectedCells() {
+    return this.data ? this.selection() : null;
+  }
+
   focusGrid() {
     if (this.data) this.scroller.focus();
   }

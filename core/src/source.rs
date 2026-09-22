@@ -76,6 +76,7 @@ pub fn wrap(target: &Target, sql: &str) -> String {
 /// Removes the error context DuckDB adds for the local wrapper query, leaving
 /// the server's own message (whose `LINE n:` refers to the user's statement).
 pub fn clean_error(target: &Target, message: String) -> String {
+    let message = clarify_shellfs_error(message);
     if let Target::Remote { func, .. } = target {
         if let Some(i) = message.find(&format!("\n\nLINE 1: FROM {func}(")) {
             let mut m = message[..i].to_string();
@@ -86,6 +87,23 @@ pub fn clean_error(target: &Target, message: String) -> String {
         }
     }
     message
+}
+
+/// ShellFS reports the child's exit code but drops the distinction between a
+/// noninteractive relation reader and a command that needs a real terminal.
+/// Preserve DuckDB's error, then add the action the person can take.
+fn clarify_shellfs_error(message: String) -> String {
+    if !message.contains("Pipe process exited abnormally code=127") {
+        return message;
+    }
+    format!(
+        "{message}\n\nShellFS could not find a command in Quackpad's PATH. \
+        ShellFS executes only a filename ending in `|`; without that suffix DuckDB \
+        treats the text as an ordinary file name. It can turn noninteractive stdout \
+        into a relation only when the command emits reader-compatible data such as CSV. \
+        `npx @posthog/wizard@latest mcp add` is an interactive setup command, so run \
+        it in Terminal rather than through read_csv()."
+    )
 }
 
 /// Runs a catalog query whose columns are all VARCHAR and returns the rows.
@@ -146,5 +164,14 @@ mod tests {
             "Referenced column \"nope\" not found in FROM clause!\n\nLINE 1: select nope from events\n               ^"
         );
         assert_eq!(clean_error(&Target::Local, "x".into()), "x");
+    }
+
+    #[test]
+    fn explains_a_missing_shellfs_command_without_hiding_duckdb_error() {
+        let raw = "IO Error: Pipe process exited abnormally code=127: npx".to_string();
+        let message = clean_error(&Target::Local, raw);
+        assert!(message.starts_with("IO Error: Pipe process exited abnormally code=127: npx"));
+        assert!(message.contains("Terminal rather than through read_csv"));
+        assert!(message.contains("filename ending in `|`"));
     }
 }

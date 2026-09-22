@@ -9,8 +9,17 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 quackpad-core = { path = "../core" }
 tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# Loopback-only control server for the agent interface. Blocking and tiny, so
-# it runs on its own thread without dragging an async runtime into the app.
-tiny_http = "0.12"
+# The agent interface is served by the quackapi DuckDB extension, loaded into a
+# second, app-owned DuckDB instance (src/agent.rs). No features here: core pins
+# the version and owns the bundled build, so cargo links one libduckdb.
+duckdb = "=1.10505.0"
+sha2 = "0.10"
+
+[dev-dependencies]
+# The native tests boot a store and a control surface in a directory of their
+# own, never the one a running Quackpad owns.
+tempfile = "3"

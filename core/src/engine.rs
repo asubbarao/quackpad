@@ -58,6 +58,9 @@ pub struct Engine {
 }
 
 impl Engine {
+    pub fn from_connection(conn: Connection) -> Self {
+        Self { conn, target: Target::Local }
+    }
     pub fn open_in_memory() -> duckdb::Result<Self> {
         Ok(Self { conn: Connection::open_in_memory()?, target: Target::Local })
     }
@@ -412,6 +415,19 @@ mod tests {
         let err = r.error.expect("should be interrupted");
         assert!(r.interrupted, "{}", err.message);
     }
+
+    #[test]
+    fn named_timezone_results_render() {
+        use duckdb::arrow::array::TimestampMicrosecondArray;
+        use duckdb::arrow::datatypes::{Field, Schema};
+        let values = Arc::new(TimestampMicrosecondArray::from(vec![Some(0), None]).with_timezone("UTC"));
+        let schema = Arc::new(Schema::new(vec![Field::new("ts", values.data_type().clone(), true)]));
+        let batch = RecordBatch::try_new(schema, vec![values]).unwrap();
+        let opts = FormatOptions::default().with_timestamp_tz_format(Some("%Y-%m-%d %H:%M:%S%:z"));
+        let mut rows = Vec::new();
+        append_rows(&batch, &[LogicalTypeId::Timestamp], &opts, 10, &mut rows).unwrap();
+        assert_eq!(rows, vec![vec![Some("1970-01-01 00:00:00+00:00".into())], vec![None]]);
+    }
 }
 
 /// Shareable wrapper so callers outside this crate can hold the handle
@@ -465,4 +481,3 @@ mod type_rendering {
         assert_eq!(rs.rows[0][1].as_deref(), Some("plain"));
     }
 }
-

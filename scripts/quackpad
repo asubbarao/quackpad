@@ -35,7 +35,11 @@ cmd=${1:-status}
 shift || true
 case "$cmd" in
   status)    api GET  /status ;;
-  catalog)   api GET  /catalog ;;
+  catalog)   api POST /catalog '{}' ;;
+  command)   api GET  "/command/$1" ;;
+  resolve)   api POST /pad "$(/usr/bin/python3 -c 'import json,sys;print(json.dumps({"request":{"action":"resolve","reference":sys.argv[1]}}))' "$1")" ;;
+  feedback)  api POST /pad "$(/usr/bin/python3 -c 'import json,sys;print(json.dumps({"request":{"action":"feedback_list","id":sys.argv[1]}}))' "$1")" ;;
+  pad)       curl -fsS -X POST "$url/pad" -H "Authorization: Bearer $token" -H "Content-Type: application/json" --data-binary @- ;;
   page)      api GET  /page ;;
   run)       api POST /run       "$(obj "sql=$*")" ;;
   set-page)  api POST /page      "$(obj "text=$*")" ;;
@@ -50,6 +54,11 @@ usage: quackpad <command>
   status                      where statements run, and what is attached
   run <sql>                   run in the person's live session
   catalog                     databases, schemas, tables, columns, functions
+  command <id>                inspect a submitted command and its result
+  resolve <id|link>            submit a lookup of SQL and private review feedback
+  feedback <id>               submit a lookup of saved review notes and images
+  pad < request.json          submit a structured {"request":{"action":...}} body
+                              poll the returned request_id with command <id>
   page                        read what is in the editor
   set-page <sql>              replace the editor's page (the window updates)
   target <name|local>         send statements to a server, or run them locally

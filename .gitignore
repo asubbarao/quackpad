@@ -4,3 +4,10 @@ target/
 src-tauri/gen/
 tests/*.png
 *.tmp.mjs
+__pycache__/
+*.pyc
+.venv/
+benchmarks/fresh/artifacts/
+benchmarks/fresh/.contract-staging
+tools/sql_review/output/
+integrations/system_mcp/.review/
