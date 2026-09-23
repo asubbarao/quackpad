@@ -404,16 +404,26 @@ fn perform(app: &AppHandle, job: &Delivery) -> Result<Value, String> {
     }
 }
 
-/// Attaches a database in the live session and, unless asked not to, appends
-/// the same statements to the startup SQL so the connection survives a restart.
-fn connect(app: &AppHandle, body: &Value) -> Result<Value, String> {
-    // A route writes every declared parameter, so an omitted one arrives as
-    // JSON null; serde would rather it were missing.
+/// The connection a `/connect` job describes. A route writes every declared
+/// parameter, so an omitted one arrives as JSON null, which serde would rather
+/// were missing; and the job's own `kind` is the command, so the database kind
+/// arrives as `source_kind`.
+fn connect_spec(body: &Value) -> Result<ConnectSpec, String> {
     let mut spec_json = body.clone();
     if let Some(map) = spec_json.as_object_mut() {
         map.retain(|_, v| !v.is_null());
+        map.remove("kind");
+        if let Some(kind) = map.remove("source_kind") {
+            map.insert("kind".into(), kind);
+        }
     }
-    let spec: ConnectSpec = serde_json::from_value(spec_json).map_err(|e| e.to_string())?;
+    serde_json::from_value(spec_json).map_err(|e| e.to_string())
+}
+
+/// Attaches a database in the live session and, unless asked not to, appends
+/// the same statements to the startup SQL so the connection survives a restart.
+fn connect(app: &AppHandle, body: &Value) -> Result<Value, String> {
+    let spec = connect_spec(body)?;
     let persist = body.get("persist").and_then(Value::as_bool).unwrap_or(true);
     let statements = quackpad_core::connect::connect_sql(&spec)?;
     let sql = statements.join(";\n") + ";";
@@ -504,5 +514,17 @@ mod tests {
         assert_eq!(other["running"], json!("run-b"));
         let gone = may_interrupt(Some("run-a"), None).unwrap_err();
         assert_eq!(gone["cancelled"], json!(false));
+    }
+
+    /// The payload the `/connect` route enqueues for
+    /// `connect name=pg kind=postgres dsn=... read_only=true persist=false`.
+    #[test]
+    fn a_connect_job_keeps_the_command_and_the_database_kind_apart() {
+        let body = json!({"kind": "connect", "requested_by": "agent", "name": "pg",
+                          "source_kind": "postgres", "dsn": "host=127.0.0.1 dbname=postgres",
+                          "token": null, "read_only": true, "persist": false});
+        let spec = connect_spec(&body).unwrap();
+        assert_eq!((spec.name.as_str(), spec.kind.as_str()), ("pg", "postgres"));
+        assert!(spec.read_only && spec.token.is_none());
     }
 }

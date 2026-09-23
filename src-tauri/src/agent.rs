@@ -468,10 +468,14 @@ const COMMANDS: &[CommandRoute] = &[
     ("reconnect", "/reconnect", SESSION_QUEUE, "reconnect", "", "", &[]),
     // The ATTACH runs in the local session whatever the run target is, so this
     // is a command like any other; the session thread owns that rule.
+    //
+    // The caller's `kind` (postgres, quack, ...) travels as `source_kind`:
+    // `kind` in the payload is the command, and a second `kind` key would win
+    // the parse and dispatch as `unknown command postgres`.
     ("connect", "/connect", SESSION_QUEUE, "connect",
      "\n  PARAM token VARCHAR DEFAULT NULL PARAM read_only BOOLEAN DEFAULT false\
       \n  PARAM persist BOOLEAN DEFAULT true", "",
-     &[("name", "$name::VARCHAR"), ("kind", "$kind::VARCHAR"), ("dsn", "$dsn::VARCHAR"),
+     &[("name", "$name::VARCHAR"), ("source_kind", "$kind::VARCHAR"), ("dsn", "$dsn::VARCHAR"),
        ("token", "$token::VARCHAR"), ("read_only", "$read_only::BOOLEAN"),
        ("persist", "$persist::BOOLEAN")]),
     // An exact saved revision, named by hash, at a named target. The dispatcher
@@ -707,6 +711,18 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+
+    /// A command's payload starts with `kind` (the command) and `requested_by`.
+    /// A field with either name is a second JSON key that wins the parse, so
+    /// `/connect kind=postgres` once dispatched as `unknown command postgres`.
+    #[test]
+    fn no_command_field_shadows_the_command_itself() {
+        for (name, .., fields) in COMMANDS {
+            for (key, _) in *fields {
+                assert!(!matches!(*key, "kind" | "requested_by"), "{name} writes a second {key}");
+            }
+        }
+    }
 
     fn handshake<'a>(dir: &Path, token: &'a str) -> Handshake<'a> {
         Handshake {
