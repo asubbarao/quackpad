@@ -38,9 +38,12 @@ native UI and the authenticated agent path still need end-to-end verification.
   and other statements with side effects are not checked.
 - **Formatting**: Cmd+Shift+F formats the selection or the whole page
   (sql-formatter, DuckDB dialect, keyword case preserved).
-- **Results grid**: renders only the rows on screen, range-selects with click/shift-click
-  or arrow keys, Cmd+C copies TSV, Enter or double-click opens a cell
-  (JSON is pretty-printed). Results are capped at 100,000 rows (configurable).
+- **Results grid**: renders only the rows on screen, sorts the displayed rows
+  when a column header is clicked, and copies a selection as TSV with Cmd+C.
+  Small one-row JSON, list and struct results expand within the grid on arrival;
+  larger nested cells expand within their row on Enter or double-click. Results
+  show the first 1,000 rows by default (configurable). Saved run history loads
+  summaries until a result is opened.
 - A pad's DuckDB connection stays open, so `USE`, `SET`, temp tables and
   variables persist between its runs. Attachments and committed tables are
   workspace-wide.
@@ -94,9 +97,12 @@ reader rather than silently showing an empty Codex list. The macOS bundle
 includes a hash-checked `agent_data` build for DuckDB 1.5.5. A development
 build can override it with `settings.json` → `agent_data_path`.
 
-Agents can run `scripts/quackpad create 'Title' 'SELECT 1'`, poll its returned
-request with `scripts/quackpad command <number>`, then use `canvas <id>`,
-`save-canvas <id> <revision> <sql>`, or `focus <id>`. `request <id> <recipient>
+Agents can run `scripts/quackpad show 'SELECT 1'` to create and focus a pad in
+one command; it prints the stable pad ID and saved revision. Pass that ID and
+revision to `show <sql> <id> <revision>` to update and focus the same pad.
+`QUACKPAD_CLIENT` and `QUACKPAD_SESSION_ID` record which agent chat created it
+when known. The lower-level `create`, `canvas`, `save-canvas`, and `focus`
+commands remain available. `request <id> <recipient>
 <body>` sends a revision-bound note. `inbox` lists recent
 revision-bound requests addressed to agents, and `messages <id>` reads one
 pad's conversation. Tabs show the originating client and a session-ID prefix
@@ -307,7 +313,7 @@ Everything lives in `~/Library/Application Support/dev.quackpad.app/`:
 - `settings.json`: optional, e.g.
   ```json
   {
-    "row_limit": 100000,
+    "row_limit": 1000,
     "memory_limit": "4GiB",
     "max_concurrent_pads": 2,
     "public_base_url": "https://your-device.your-tailnet.ts.net",

@@ -4,6 +4,7 @@ const ROW_H = 24;
 const HEADER_H = 28;
 const GUTTER_MIN = 44;
 const OVERSCAN = 8;
+const DETAIL_H = 320;
 
 interface Cell {
   r: number;
@@ -18,8 +19,10 @@ export class ResultGrid {
   private header: HTMLDivElement;
   private body: HTMLDivElement;
   private message: HTMLDivElement;
-  private viewer: HTMLDivElement;
+  private expanded: { cell: Cell; text: string } | null = null;
   private data: ResultSet | null = null;
+  private originalRows: ResultSet["rows"] = [];
+  private sort: { column: number; descending: boolean } | null = null;
   private widths: number[] = [];
   private offsets: number[] = [];
   private gutter = GUTTER_MIN;
@@ -37,20 +40,15 @@ export class ResultGrid {
     this.sizer = el("div", "grid-sizer");
     this.header = el("div", "grid-header");
     this.body = el("div", "grid-body");
-    this.viewer = el("div", "grid-viewer");
-    this.viewer.hidden = true;
     this.sizer.append(this.body);
     this.scroller.append(this.header, this.sizer);
-    root.append(this.message, this.scroller, this.viewer);
+    root.append(this.message, this.scroller);
 
     this.scroller.addEventListener("scroll", () => this.schedule());
     new ResizeObserver(() => this.schedule()).observe(this.scroller);
     this.scroller.addEventListener("mousedown", (e) => this.onMouseDown(e));
     this.scroller.addEventListener("dblclick", (e) => this.onDoubleClick(e));
     this.scroller.addEventListener("keydown", (e) => this.onKey(e));
-    this.viewer.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") this.closeViewer();
-    });
     this.showMessage("Cmd+Enter runs the selection, or the whole page when nothing is selected.");
   }
 
@@ -64,15 +62,23 @@ export class ResultGrid {
   }
 
   setResult(rs: ResultSet) {
+    this.expanded = null;
     this.data = rs;
+    this.originalRows = rs.rows.slice();
+    this.sort = null;
     this.anchor = this.focus = null;
-    this.closeViewer();
     if (!rs.columns.length) {
       this.showMessage("OK", "ok");
       return;
     }
     this.message.hidden = true;
     this.scroller.hidden = false;
+    // A short, one-row nested answer is usually the answer itself. Show it
+    // immediately in the grid rather than making the person open a preview.
+    if (rs.rows.length === 1) {
+      const c = rs.rows[0].findIndex((value, index) => value !== null && value.length <= 16_000 && nestedPreview(value, rs.columns[index].type) !== null);
+      if (c >= 0) this.expanded = { cell: { r: 0, c }, text: formatValue(rs.rows[0][c]) };
+    }
     this.measure();
     this.scroller.scrollTop = 0;
     this.scroller.scrollLeft = 0;
@@ -119,10 +125,22 @@ export class ResultGrid {
       x += w;
       return at;
     });
-    const total = x;
+    const total = this.expanded ? Math.max(x, this.offsets[this.expanded.cell.c] + this.detailWidth()) : x;
     this.sizer.style.width = `${total}px`;
-    this.sizer.style.height = `${this.data!.rows.length * ROW_H}px`;
+    this.sizer.style.height = `${this.data!.rows.length * ROW_H + (this.expanded ? DETAIL_H : 0)}px`;
     this.header.style.width = `${total}px`;
+  }
+
+  private detailWidth() { return Math.max(300, Math.min(800, this.scroller.clientWidth - this.gutter - 24)); }
+
+  private rowTop(r: number) {
+    return r * ROW_H + (this.expanded && r > this.expanded.cell.r ? DETAIL_H : 0);
+  }
+
+  private rowAt(y: number) {
+    if (!this.expanded) return Math.floor(y / ROW_H);
+    const edge = (this.expanded.cell.r + 1) * ROW_H;
+    return Math.floor((y >= edge + DETAIL_H ? y - DETAIL_H : Math.min(y, edge - 1)) / ROW_H);
   }
 
   private renderHeader() {
@@ -133,15 +151,19 @@ export class ResultGrid {
     this.header.append(corner);
     rs.columns.forEach((col, c) => {
       const h = el("div", "grid-cell grid-head");
+      h.setAttribute("role", "columnheader");
+      h.setAttribute("aria-sort", this.sort?.column === c ? (this.sort.descending ? "descending" : "ascending") : "none");
       h.style.left = `${this.offsets[c]}px`;
       h.style.width = `${this.widths[c]}px`;
       h.title = `${col.name} ${col.type}`;
       const name = el("span", "grid-head-name");
-      name.textContent = col.name;
+      name.textContent = col.name + (this.sort?.column === c ? (this.sort.descending ? " ↓" : " ↑") : "");
       const type = el("span", "grid-head-type");
       type.textContent = col.type;
       const handle = el("span", "grid-resize");
       handle.addEventListener("mousedown", (e) => this.startResize(e, c));
+      handle.addEventListener("click", (e) => e.stopPropagation());
+      h.addEventListener("click", () => this.sortColumn(c));
       h.append(name, type, handle);
       h.dataset.c = String(c);
       this.header.append(h);
@@ -163,8 +185,8 @@ export class ResultGrid {
     const height = this.scroller.clientHeight - HEADER_H;
     const left = this.scroller.scrollLeft;
     const width = this.scroller.clientWidth;
-    const r0 = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
-    const r1 = Math.min(rs.rows.length, Math.ceil((top + height) / ROW_H) + OVERSCAN);
+    const r0 = Math.max(0, this.rowAt(top) - OVERSCAN);
+    const r1 = Math.min(rs.rows.length, this.rowAt(top + height) + OVERSCAN + 1);
     let c0 = 0;
     while (c0 < this.widths.length - 1 && this.offsets[c0] + this.widths[c0] < left + this.gutter) c0++;
     let c1 = c0;
@@ -174,7 +196,7 @@ export class ResultGrid {
     const frag = document.createDocumentFragment();
     for (let r = r0; r < r1; r++) {
       const row = rs.rows[r];
-      const y = r * ROW_H;
+      const y = this.rowTop(r);
       const g = el("div", "grid-cell grid-gutter");
       g.style.top = `${y}px`;
       g.style.left = `${left}px`;
@@ -191,7 +213,8 @@ export class ResultGrid {
           cell.textContent = "NULL";
         } else {
           const preview = nestedPreview(v, rs.columns[c].type);
-          cell.textContent = preview ?? (v.length > 500 ? v.slice(0, 500) + "…" : v);
+          const isOpen = this.expanded?.cell.r === r && this.expanded.cell.c === c;
+          cell.textContent = preview ? (isOpen ? preview.replace("▸", "▾").replace(" · open", "") : preview) : (v.length > 500 ? v.slice(0, 500) + "…" : v);
           if (preview) {
             cell.classList.add("nested");
             cell.title = "Double-click or press Enter to inspect the full value";
@@ -205,6 +228,24 @@ export class ResultGrid {
         frag.append(cell);
       }
       frag.append(g);
+    }
+    if (this.expanded && this.expanded.cell.r >= r0 && this.expanded.cell.r < r1) {
+      const { cell, text } = this.expanded;
+      const detail = el("div", "grid-inline-detail");
+      detail.style.top = `${this.rowTop(cell.r) + ROW_H}px`;
+      detail.style.left = `${this.offsets[cell.c]}px`;
+      detail.style.width = `${this.detailWidth()}px`;
+      const head = el("div", "grid-viewer-head");
+      const title = el("span", "");
+      title.textContent = `${rs.columns[cell.c].name} · row ${cell.r + 1} · Esc to close`;
+      const copy = el("button", "grid-viewer-copy");
+      copy.textContent = "Copy value";
+      copy.addEventListener("click", () => void navigator.clipboard.writeText(text));
+      head.append(title, copy);
+      const pre = el("pre", "grid-viewer-body");
+      pre.textContent = text;
+      detail.append(head, pre);
+      frag.append(detail);
     }
     this.body.replaceChildren(frag);
   }
@@ -242,13 +283,7 @@ export class ResultGrid {
     // than relying on the (soon detached) click target.
     e.preventDefault();
     this.scroller.focus({ preventScroll: true });
-    if (cell.r === -1) {
-      // Header click selects the column.
-      this.anchor = { r: 0, c: cell.c };
-      this.focus = { r: this.data.rows.length - 1, c: cell.c };
-      this.render();
-      return;
-    }
+    if (cell.r === -1) return;
     if (e.shiftKey && this.anchor) this.focus = cell;
     else this.anchor = this.focus = cell;
     this.render();
@@ -273,40 +308,60 @@ export class ResultGrid {
     this.openViewer(cell);
   }
 
+  private sortColumn(c: number) {
+    if (!this.data) return;
+    const descending = this.sort?.column === c && !this.sort.descending;
+    this.sort = { column: c, descending };
+    this.closeViewer();
+    this.anchor = this.focus = null;
+    const numeric = this.data.columns[c].numeric;
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+    this.data.rows = this.originalRows
+      .map((row, index) => ({ row, index }))
+      .sort((a, b) => {
+        const av = a.row[c], bv = b.row[c];
+        if (av === null || bv === null) return av === bv ? a.index - b.index : av === null ? 1 : -1;
+        const an = numeric ? Number(av) : NaN;
+        const bn = numeric ? Number(bv) : NaN;
+        const order = Number.isFinite(an) && Number.isFinite(bn) ? Math.sign(an - bn) : collator.compare(av, bv);
+        return (descending ? -order : order) || a.index - b.index;
+      })
+      .map(({ row }) => row);
+    this.scroller.scrollTop = 0;
+    this.layout();
+    this.renderHeader();
+    this.render();
+  }
+
   private openViewer(cell: Cell) {
+    if (this.expanded?.cell.r === cell.r && this.expanded.cell.c === cell.c) {
+      this.closeViewer();
+      return;
+    }
     const rs = this.data!;
     const v = rs.rows[cell.r][cell.c];
-    let text = v ?? "NULL";
-    try {
-      if (v && /^[[{]/.test(v)) text = JSON.stringify(JSON.parse(v), null, 2);
-    } catch {
-      // Not JSON; show as-is.
-    }
-    this.viewer.innerHTML = "";
-    const head = el("div", "grid-viewer-head");
-    const title = el("span", "");
-    title.textContent = `${rs.columns[cell.c].name} · row ${cell.r + 1} · Esc to close`;
-    const copy = el("button", "grid-viewer-copy");
-    copy.textContent = "Copy value";
-    copy.addEventListener("click", () => void navigator.clipboard.writeText(text));
-    head.append(title, copy);
-    const pre = el("pre", "grid-viewer-body");
-    pre.textContent = text;
-    this.viewer.append(head, pre);
-    this.viewer.tabIndex = 0;
-    this.viewer.hidden = false;
-    this.viewer.focus();
+    const text = formatValue(v);
+    this.expanded = { cell, text };
+    this.layout();
+    this.render();
+    this.scroller.focus({ preventScroll: true });
   }
 
   private closeViewer() {
-    if (this.viewer.hidden) return;
-    this.viewer.hidden = true;
-    this.scroller.focus();
+    if (!this.expanded) return;
+    this.expanded = null;
+    if (this.data) this.layout();
+    this.render();
   }
 
   private onKey(e: KeyboardEvent) {
     const rs = this.data;
     if (!rs) return;
+    if (e.key === "Escape" && this.expanded) {
+      e.preventDefault();
+      this.closeViewer();
+      return;
+    }
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "c") {
       e.preventDefault();
@@ -344,7 +399,7 @@ export class ResultGrid {
 
   private scrollIntoView(cell: Cell) {
     const s = this.scroller;
-    const y = cell.r * ROW_H;
+    const y = this.rowTop(cell.r);
     const viewH = s.clientHeight - HEADER_H;
     if (y < s.scrollTop) s.scrollTop = y;
     else if (y + ROW_H > s.scrollTop + viewH) s.scrollTop = y + ROW_H - viewH;
@@ -403,4 +458,12 @@ function nestedPreview(value: string, type: string): string | null {
     if (parsed && typeof parsed === "object") return `▸ ${Object.keys(parsed).length} fields · open`;
   } catch { /* A non-JSON value keeps its exact preview. */ }
   return null;
+}
+
+function formatValue(value: string | null): string {
+  if (value === null) return "NULL";
+  try {
+    if (/^[\[{]/.test(value)) return JSON.stringify(JSON.parse(value), null, 2);
+  } catch { /* Keep the original value when it is not valid JSON. */ }
+  return value;
 }

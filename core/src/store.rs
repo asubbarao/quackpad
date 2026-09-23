@@ -895,6 +895,18 @@ impl Store {
         rows.map(|row| row.map_err(StoreError::from)).collect()
     }
 
+    /// History and polling need run state, never every saved result row.
+    /// Fetch one full result with get_run only when someone opens it.
+    pub fn list_run_summaries(&self, canvas_id: &str) -> StoreResult<Vec<RunRequest>> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(&format!(
+            "{} WHERE canvas_id = ? ORDER BY created_at, id",
+            RUN_SUMMARY_SELECT
+        ))?;
+        let rows = stmt.query_map([canvas_id], run_row)?;
+        rows.map(|row| row.map_err(StoreError::from)).collect()
+    }
+
     pub fn list_pending_runs(&self) -> StoreResult<Vec<RunRequest>> {
         let conn = self.lock()?;
         let mut stmt = conn.prepare(&format!(
@@ -1718,6 +1730,12 @@ const RUN_SELECT: &str = "SELECT id, canvas_id, revision, content_hash, revision
             CAST(created_at AS VARCHAR), CAST(started_at AS VARCHAR), CAST(finished_at AS VARCHAR)
      FROM run_requests";
 
+const RUN_SUMMARY_SELECT: &str = "SELECT id, canvas_id, revision, content_hash, revision_sql, sql,
+            selection_start_utf16, selection_end_utf16, selection_sql,
+            target, requested_by, state, cancel_requested, NULL::VARCHAR AS result_json, error,
+            CAST(created_at AS VARCHAR), CAST(started_at AS VARCHAR), CAST(finished_at AS VARCHAR)
+     FROM run_requests";
+
 fn run_in(conn: &Connection, id: &str) -> StoreResult<Option<RunRequest>> {
     conn.query_row(&format!("{} WHERE id = ?", RUN_SELECT), [id], run_row)
         .optional()
@@ -1890,6 +1908,11 @@ mod tests {
             .unwrap();
         assert_eq!(finished.state, RunState::Succeeded);
         assert_eq!(finished.result.unwrap()["rows"][0][0], "1");
+        let summaries = store.list_run_summaries(&initial.id).unwrap();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].state, RunState::Succeeded);
+        assert!(summaries[0].result.is_none());
+        assert_eq!(store.get_run(&request.id).unwrap().unwrap().result.unwrap()["rows"][0][0], "1");
     }
 
     #[test]

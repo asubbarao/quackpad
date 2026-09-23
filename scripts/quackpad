@@ -72,6 +72,35 @@ if [ "$mode" = pad_routes ]; then
 fi
 case "$cmd" in
   status)    api GET  /status ;;
+  show)
+    [ "$#" -ge 1 ] || { echo 'usage: quackpad show <sql|-> [pad_id expected_revision [title]]' >&2; exit 2; }
+    sql=$1; [ "$sql" != '-' ] || sql=$(cat)
+    id=${2:-}; revision=${3:-}; title=${4:-Agent scratch}
+    if [ -n "$id" ] && [ -z "$revision" ]; then echo 'expected_revision required when updating a pad' >&2; exit 2; fi
+    body=$(jq -cn --arg id "$id" --arg sql "$sql" --arg title "$title" \
+      --arg client "${QUACKPAD_CLIENT:-agent}" --arg session_id "${QUACKPAD_SESSION_ID:-}" \
+      --arg cwd "${QUACKPAD_CWD:-}" --argjson revision "${revision:-null}" \
+      '{request:{action:"show",id:$id,sql:$sql,title:$title,client:$client,session_id:($session_id|if length>0 then . else null end),cwd:($cwd|if length>0 then . else null end),expected_revision:$revision}}')
+    submitted=$(api POST /pad "$body")
+    job=$(jq -r '.[0].request_id // empty' <<<"$submitted")
+    [ -n "$job" ] || { echo "$submitted" >&2; exit 1; }
+    for _ in {1..50}; do
+      result=$(api GET "/command/$job")
+      status=$(jq -r '.[0].status' <<<"$result")
+      if [ "$status" = done ]; then
+        payload=$(jq -c '.[0].response | fromjson' <<<"$result")
+        echo "$payload"
+        jq -e '.ok == true' >/dev/null <<<"$payload" || exit 1
+        exit 0
+      fi
+      if [ "$status" = failed ] || [ "$status" = unknown ]; then
+        jq -r '.[0].error // .[0].response // "Quackpad show failed"' <<<"$result" >&2
+        exit 1
+      fi
+      sleep 0.2
+    done
+    echo "Quackpad show request $job is still running; inspect it with scripts/quackpad command $job" >&2
+    exit 1 ;;
   canvases)  api GET  /canvases ;;
   inbox)     api GET  /inbox ;;
   messages)  api GET  "/canvas/$1/messages" ;;
@@ -111,6 +140,7 @@ case "$cmd" in
 usage: quackpad <command>
 
   status                      where statements run, and what is attached
+  show <sql|-> [id revision [title]]  create/update and focus a pad in one call
   canvases                    list agent-readable pads
   inbox                       recent pad requests addressed to agents
   messages <id>               read a pad's revision-bound requests

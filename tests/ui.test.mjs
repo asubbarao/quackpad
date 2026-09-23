@@ -208,8 +208,11 @@ await test("nested result cells open readable JSON and copy the full value", asy
   await runKey();
   const cell = page.locator('.grid-body .grid-cell[data-r="0"][data-c="0"]');
   await cell.waitFor();
-  assert.match(await cell.textContent(), /1 items · open/);
-  await cell.dblclick();
+  assert.match(await cell.textContent(), /1 items/);
+  assert.equal(await page.locator(".grid-inline-detail").count(), 1);
+  const cellBox = await cell.boundingBox();
+  const detailBox = await page.locator(".grid-inline-detail").boundingBox();
+  assert.equal(Math.round(detailBox.y), Math.round(cellBox.y + cellBox.height));
   const shown = await page.locator(".grid-viewer-body").textContent();
   assert.equal(JSON.parse(shown)[0].sections[0].id, "about");
   assert.equal(JSON.parse(shown)[0].name, null);
@@ -217,6 +220,19 @@ await test("nested result cells open readable JSON and copy the full value", asy
   await page.click(".grid-viewer-copy");
   assert.equal(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))[0].id, "basic_info");
   await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".grid-inline-detail").count(), 0);
+});
+
+await test("clicking a result column sorts visible rows in both directions", async () => {
+  await setText("select many");
+  await runKey();
+  const head = page.locator('.grid-head[data-c="1"]');
+  await head.click();
+  assert.equal(await head.getAttribute("aria-sort"), "ascending");
+  assert.equal(await page.locator('.grid-body .grid-cell[data-r="0"][data-c="1"]').textContent(), "1");
+  await head.click();
+  assert.equal(await head.getAttribute("aria-sort"), "descending");
+  assert.equal(await page.locator('.grid-body .grid-cell[data-r="0"][data-c="1"]').textContent(), "4999");
 });
 
 await test("page autosaves", async () => {
@@ -553,6 +569,15 @@ await test("run history is revision-bound: stale entries are guarded, fresh ones
   await page.click(".run-row:first-child .run-approve");
   await page.waitForFunction(() => document.querySelector(".run-row:first-child .run-approve")?.textContent === "Revision approved");
   assert.equal(await page.$eval(".run-row:first-child .run-approve", (b) => b.disabled), true);
+});
+
+await test("returning to a pad restores its last result without rerunning SQL", async () => {
+  const before = await page.evaluate(() => window.__mock.runs.length);
+  await page.click("#canvas-new");
+  await page.evaluate((id) => window.__mock.emit("canvas-focused", { id }), canvasId);
+  await page.waitForFunction(() => document.querySelector(".tab.active")?.title?.startsWith("Canvas"));
+  await page.waitForSelector('.grid-body .grid-cell[data-r="0"][data-c="0"]');
+  assert.equal(await page.evaluate(() => window.__mock.runs.length), before);
 });
 
 await test("the mock rejects stale and forged approvals", async () => {

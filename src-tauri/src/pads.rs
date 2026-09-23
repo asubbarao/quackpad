@@ -3,7 +3,7 @@ use std::{path::{Path,PathBuf},io::Write};
 use serde_json::{json,Value};
 use tauri::{AppHandle,Manager,Emitter};
 use quackpad_core::{Store,CanvasKind,NewCanvas};
-use crate::{AppState,bridge::as_str};
+use crate::{AppState,bridge::{self,as_str},canvas};
 
 #[tauri::command]
 pub async fn pad_action(app:AppHandle,request:Value)->Result<Value,String> {
@@ -20,6 +20,7 @@ pub fn perform_as(app:&AppHandle, request:Value, actor:&str)->Result<Value,Strin
     let id=request.get("id").and_then(Value::as_str).unwrap_or("");
     let action=as_str(&request,"action")?;
     let result=match action {
+        "show"=>show_pad(app,&state,&request,actor)?,
         "resolve"=>{
             let reference=as_str(&request,"reference")?;
             let mut pad=store.resolve_pad(reference).map_err(|e|e.to_string())?;
@@ -83,6 +84,33 @@ pub fn perform_as(app:&AppHandle, request:Value, actor:&str)->Result<Value,Strin
         let _=app.emit("canvas-changed",json!({"id":id}));
     }
     Ok(result)
+}
+
+/// One control request puts SQL on screen. Pad ID is stable; revision is not.
+fn show_pad(app:&AppHandle,state:&AppState,request:&Value,actor:&str)->Result<Value,String>{
+    let store=state.store.as_ref().ok_or("pad store unavailable")?;
+    let id=if let Some(id)=request.get("id").and_then(Value::as_str).filter(|id|!id.is_empty()) {
+        if let Some(sql)=request.get("sql").and_then(Value::as_str) {
+            let expected=request.get("expected_revision").and_then(Value::as_i64)
+                .ok_or("expected_revision required when updating an existing pad")?;
+            let saved=canvas::save(app,id.to_string(),expected,sql.to_string(),actor)?;
+            if !saved.ok { return Ok(json!({"ok":false,"id":id,"revision":saved.revision,"conflict":saved.conflict})); }
+        }
+        id.to_string()
+    } else {
+        let title=request.get("title").and_then(Value::as_str).unwrap_or("Agent scratch");
+        let sql=request.get("sql").and_then(Value::as_str).ok_or("sql required for a new pad")?;
+        let canvas=canvas::create(app,title.to_string(),sql.to_string(),actor)?;
+        store.configure_pad(&canvas.id,
+            request.get("client").and_then(Value::as_str),
+            request.get("session_id").and_then(Value::as_str),
+            request.get("cwd").and_then(Value::as_str),None).map_err(|e|e.to_string())?;
+        canvas.id
+    };
+    let pad=store.get_canvas(&id).map_err(|e|e.to_string())?.ok_or_else(||format!("pad {id} not found"))?;
+    bridge::mirror_focus(state,&id,actor);
+    app.emit("canvas-focused",json!({"id":id})).map_err(|e|e.to_string())?;
+    Ok(json!({"ok":true,"id":pad.id,"title":pad.title,"revision":pad.revision,"content_hash":pad.content_hash}))
 }
 
 fn sql_path(path:&str)->Result<PathBuf,String> {

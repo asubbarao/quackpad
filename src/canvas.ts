@@ -396,6 +396,7 @@ export class CanvasManager {
     }
     try {
       await this.loadActivity(tab);
+      tab.lastRunId = [...tab.runs].reverse().find((run) => run.state !== "pending" && run.state !== "running")?.id ?? null;
     } catch {
       // fine to start with no history
     }
@@ -408,7 +409,7 @@ export class CanvasManager {
     ]);
   }
 
-  activate(id: string, recordHumanFocus = true): void {
+  activate(id: string, recordHumanFocus = true, previewLast = true): void {
     if (!this.tabs.has(id) || id === this.activeId) return;
     const prev = this.activeId ? this.tabs.get(this.activeId) : null;
     if (prev) prev.viewState = this.o.editor.saveViewState();
@@ -424,6 +425,7 @@ export class CanvasManager {
     this.renderConflict();
     this.renderStrip();
     this.renderReview();
+    if (previewLast && tab.lastRunId) void this.previewRun(id, tab.lastRunId);
     if (recordHumanFocus) void backend.canvasFocus(id);
     this.rememberTabs();
   }
@@ -664,9 +666,10 @@ export class CanvasManager {
       this.upsertRun(tab, run);
       this.renderReview();
       while (run.state === "pending" || run.state === "running") {
-        await new Promise((resolve) => window.setTimeout(resolve, 50));
+        await new Promise((resolve) => window.setTimeout(resolve, 200));
         run = (await backend.canvasRuns(tab.id)).find((candidate) => candidate.id === run.id) ?? run;
       }
+      run = await backend.canvasRunGet(run.id);
     } catch (e) {
       this.o.onStatus(String(e), "error");
       this.running = null;
@@ -737,12 +740,24 @@ export class CanvasManager {
   }
 
   /** Preview an older run from history without re-running. */
-  previewRun(tabId: string, runId: string): void {
+  async previewRun(tabId: string, runId: string): Promise<void> {
     const tab = this.tabs.get(tabId);
     const run = tab?.runs.find((r) => r.id === runId);
     if (!tab || !run) return;
-    if (tab.id !== this.activeId) this.activate(tab.id);
-    this.showRun(tab, run, tab.model, run.start ?? 0);
+    if (tab.id !== this.activeId) this.activate(tab.id, true, false);
+    // Stale history needs only its revision metadata. Avoid loading a potentially
+    // enormous saved result that cannot be displayed for this pad revision.
+    if (run.revision !== tab.revision || this.isDirty(tab.id)) {
+      this.showRun(tab, run, tab.model, run.start ?? 0);
+      return;
+    }
+    try {
+      const full = await backend.canvasRunGet(runId);
+      if (tab.id !== this.activeId) return;
+      this.showRun(tab, full, tab.model, full.start ?? 0);
+    } catch (e) {
+      this.o.onStatus(String(e), "error");
+    }
   }
 
   async approveRun(tabId: string, runId: string): Promise<void> {
@@ -993,7 +1008,7 @@ export class CanvasManager {
           row.dataset.runId = run.id;
           const summary = document.createElement("span");
           summary.className = "run-summary";
-          const outcome = pending ? run.state : run.error ? "error" : run.result ? `${run.result.row_count} row${run.result.row_count === 1 ? "" : "s"}` : "ok";
+          const outcome = pending ? run.state : run.error ? "error" : run.state === "succeeded" ? "finished" : run.state;
           summary.textContent = `rev ${run.revision} · ${outcome} · ${new Date(run.created_at).toLocaleTimeString()}`;
           summary.addEventListener("click", () => this.previewRun(tab.id, run.id));
           row.append(summary);

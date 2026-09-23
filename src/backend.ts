@@ -265,6 +265,7 @@ export interface Backend {
   canvasRun(id: string, revision: number, start?: number, end?: number): Promise<CanvasRun>;
   canvasCancel(runId: string): Promise<void>;
   canvasRuns(id: string): Promise<CanvasRun[]>;
+  canvasRunGet(runId: string): Promise<CanvasRun>;
   canvasApprove(id: string, revision: number, diffHash: string): Promise<CanvasReview>;
   canvasReviews(id: string): Promise<CanvasReview[]>;
   canvasProposals(id: string): Promise<CanvasProposal[]>;
@@ -313,6 +314,7 @@ const tauriBackend: Backend = {
   canvasRun: (id, revision, start, end) => invoke("canvas_run", { id, revision, start, end }),
   canvasCancel: (runId) => invoke("canvas_cancel", { runId }),
   canvasRuns: (id) => invoke("canvas_runs", { id }),
+  canvasRunGet: (runId) => invoke("canvas_run_get", { runId }),
   canvasApprove: (id, revision, diffHash) => invoke("canvas_approve", { id, revision, diffHash }),
   canvasReviews: (id) => invoke("canvas_reviews", { id }),
   canvasProposals: (id) => invoke("canvas_proposals", { id }),
@@ -655,7 +657,12 @@ function mockBackend(): Backend {
       }
     },
     async canvasRuns(id) {
-      return (state.canvasRuns[id] ?? []).map((run) => ({ ...run }));
+      return (state.canvasRuns[id] ?? []).map((run) => ({ ...run, result: null }));
+    },
+    async canvasRunGet(runId) {
+      const run = Object.values(state.canvasRuns).flat().find((candidate) => candidate.id === runId);
+      if (!run) throw new Error(`Unknown run: ${runId}`);
+      return { ...run };
     },
     async canvasApprove(id, revision, diffHash) {
       const c = state.canvases[id];

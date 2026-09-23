@@ -110,7 +110,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            row_limit: 100_000,
+            row_limit: 1_000,
             community_extensions: vec![],
             index_parallelism: 8,
             target: "auto".into(),
@@ -777,6 +777,7 @@ fn main() {
             canvas::canvas_run,
             canvas::canvas_cancel,
             canvas::canvas_runs,
+            canvas::canvas_run_get,
             canvas::canvas_approve,
             canvas::canvas_reviews,
             canvas::canvas_proposals,

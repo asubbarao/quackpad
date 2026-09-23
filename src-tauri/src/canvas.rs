@@ -48,10 +48,10 @@ pub struct SaveConflict {
 
 #[derive(Serialize)]
 pub struct CanvasSaveResult {
-    ok: bool,
-    revision: i64,
+    pub(crate) ok: bool,
+    pub(crate) revision: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    conflict: Option<SaveConflict>,
+    pub(crate) conflict: Option<SaveConflict>,
 }
 
 #[derive(Serialize)]
@@ -167,8 +167,35 @@ pub fn canvas_get(state: State<'_, AppState>, id: String) -> Result<Canvas, Stri
 
 #[tauri::command]
 pub fn canvas_runs(state: State<'_, AppState>, id: String) -> Result<Vec<CanvasRun>, String> {
-    let runs = store(&state)?.list_runs(&id).map_err(|e| e.to_string())?;
+    let runs = store(&state)?.list_run_summaries(&id).map_err(|e| e.to_string())?;
     Ok(runs.into_iter().map(run_record).collect())
+}
+
+#[tauri::command]
+pub async fn canvas_run_get(app: AppHandle, run_id: String) -> Result<CanvasRun, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut run = store(&state)?
+            .get_run(&run_id)
+            .map_err(|e| e.to_string())?
+            .map(run_record)
+            .ok_or_else(|| format!("run {run_id} was not found"))?;
+        // Older saved runs may contain much larger result sets than today's
+        // grid limit. Keep the durable result, bound the window payload.
+        if let Some(result) = run.result.as_mut() {
+            if let Some(rows) = result.get_mut("rows").and_then(Value::as_array_mut) {
+                let limit = state.settings().row_limit.min(5_000);
+                if rows.len() > limit {
+                    rows.truncate(limit);
+                    result["row_count"] = json!(limit);
+                    result["truncated"] = json!(true);
+                }
+            }
+        }
+        Ok(run)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
