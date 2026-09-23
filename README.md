@@ -75,17 +75,34 @@ native UI and the authenticated agent path still need end-to-end verification.
 
 ## Reviewing SQL and results
 
+Nested result cells (STRUCT, LIST, MAP, JSON) show their item count in the
+grid. Double-click one, or select it and press Enter, to inspect formatted
+JSON and copy the complete value. The grid keeps a bounded result payload; for
+larger objects, use `UNNEST` to inspect one level at a time. A tested example
+for the account-profile JSON is in [examples/account-profile.sql](examples/account-profile.sql).
+
 The **Agents** panel discovers recent root conversations from the app's
 `agent_data` `read_conversations()` reader, with no provider or home-directory
 arguments. It opens the four most recent sessions as read-only chat tabs and
 refreshes their messages when new events appear, checking every ten seconds
-while the panel is open. The
-“Queries & tools” filter shows transcript tool calls, including MCP calls and
-their recorded arguments. Reading a session never executes a query. Older
+while the panel is open. The default **Queries** view shows SQL arguments
+from recorded query tools and offers **Open query in pad**, which creates an
+editable pad without executing SQL. **All tools** includes the other transcript
+calls; **Conversation** shows the complete loaded page. Older
 sessions remain selectable in the directory. The panel reports a missing
 reader rather than silently showing an empty Codex list. The macOS bundle
 includes a hash-checked `agent_data` build for DuckDB 1.5.5. A development
 build can override it with `settings.json` → `agent_data_path`.
+
+Agents can run `scripts/quackpad create 'Title' 'SELECT 1'`, poll its returned
+request with `scripts/quackpad command <number>`, then use `canvas <id>`,
+`save-canvas <id> <revision> <sql>`, or `focus <id>`. `request <id> <recipient>
+<body>` sends a revision-bound note. `inbox` lists recent
+revision-bound requests addressed to agents, and `messages <id>` reads one
+pad's conversation. Tabs show the originating client and a session-ID prefix
+when recorded; hover for the full ID. A request gets a checkmark only when an
+agent acknowledges that exact message, with its note beside the request. This
+is a durable local inbox; an agent must read or poll it to act on a request.
 
 The **Extensions** panel searches the same function index as autocomplete and
 groups signatures, descriptions and examples by extension. Selecting one
@@ -214,6 +231,9 @@ UUID or revision hash.
 
 The native control server requires a DuckDB 1.5.5-compatible Quackapi artifact
 whose enqueue, ack, nack and renew scalar functions are declared `VOLATILE`.
+An explicit `quackapi_path` in settings opts the app-owned workspace into
+loading that local build, including an unsigned development build. Without a
+configured path, DuckDB's signed-extension requirement remains in effect.
 Quackpad checks `has_side_effects` before opening a socket and refuses to serve
 if any queue mutation can be constant-folded. Until that fix is upstream, build
 the artifact with

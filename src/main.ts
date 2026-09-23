@@ -132,7 +132,7 @@ const canvasManager = new CanvasManager({
 });
 
 const feedbackPanel = new FeedbackPanel(canvasManager, grid);
-new AgentSessions();
+new AgentSessions((title, sql) => canvasManager.createFromAgent(title, sql));
 const extensionBrowser = new ExtensionBrowser(store, () => canvasManager.activeSnapshot()?.id ?? null);
 
 renderFeatureBoard(featureBoard, $("feature-board-list"));

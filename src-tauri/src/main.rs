@@ -642,15 +642,16 @@ fn config_dir(default: PathBuf, named: Option<OsString>) -> std::io::Result<Path
     }
 }
 
-/// Development builds may explicitly opt in for a locally compiled extension.
-/// Signed-extension enforcement is the default, including every release build.
+/// An explicit local quackapi_path is the user's opt-in to a locally compiled
+/// control extension. The bundled/default extension path remains signed-only.
 fn store_config(settings: &Settings) -> duckdb::Result<duckdb::Config> {
     let mut config = duckdb::Config::default().max_memory(&settings.memory_limit)?;
     if let Ok(path) = std::env::var("QUACKPAD_EXTENSION_DIR") {
         config = config.with("extension_directory", path)?;
     }
-    if cfg!(debug_assertions)
-        && std::env::var("QUACKPAD_ALLOW_UNSIGNED_EXTENSIONS").as_deref() == Ok("1")
+    if settings.quackapi_path.as_deref().is_some_and(|path| !path.trim().is_empty())
+        || (cfg!(debug_assertions)
+            && std::env::var("QUACKPAD_ALLOW_UNSIGNED_EXTENSIONS").as_deref() == Ok("1"))
     {
         config.allow_unsigned_extensions()
     } else {

@@ -462,6 +462,13 @@ function mockBackend(): Backend {
           error: { message: "Catalog Error: boom", statement_index: bad, start: spans[bad].start, end: spans[bad].end },
         };
       }
+      if (sql.includes("nested_result")) {
+        return {
+          target: state.target, statement_count: spans.length, executed: spans.length, error: null, interrupted: false, elapsed_ms: 2,
+          result: { columns: [{ name: "categories", type: "STRUCT[]", numeric: false }],
+            rows: [[JSON.stringify([{ id: "basic_info", name: null, sections: [{ id: "about" }] }])]], row_count: 1, truncated: false },
+        };
+      }
       const rows = Array.from({ length: sql.includes("many") ? 5000 : 1 }, (_, i) => [sql, i % 3 === 0 ? null : String(i)]);
       return {
         target: state.target, statement_count: spans.length, executed: spans.length, error: null, interrupted: false, elapsed_ms: 2,

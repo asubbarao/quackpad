@@ -369,6 +369,11 @@ FROM history_outbox"),
     ("messages", "GET", "/canvas/:canvas_id/messages", "\
 SELECT * EXCLUDE(created_at), CAST(created_at AS VARCHAR) AS created_at
 FROM canvas_messages WHERE canvas_id = $canvas_id::VARCHAR ORDER BY created_at, id"),
+    ("inbox", "GET", "/inbox", "\
+SELECT m.* EXCLUDE(created_at), CAST(m.created_at AS VARCHAR) AS created_at, c.title AS canvas_title
+FROM canvas_messages m JOIN canvases c ON c.id = m.canvas_id
+WHERE m.recipient IS NOT NULL AND m.recipient <> ''
+ORDER BY m.created_at DESC, m.id DESC LIMIT 200"),
     ("acknowledgements", "GET", "/canvas/:canvas_id/acknowledgements", "\
 SELECT * EXCLUDE(created_at), CAST(created_at AS VARCHAR) AS created_at
 FROM canvas_acknowledgements WHERE canvas_id = $canvas_id::VARCHAR ORDER BY created_at, id"),
@@ -827,8 +832,10 @@ mod tests {
         };
         let bearer = format!(", headers := MAP {{'Authorization': {}}}", lit(&format!("Bearer {token}")));
         assert_eq!(ask("/canvas/nothing-here/proposals", bearer.clone()), 200);
+        assert_eq!(ask("/inbox", bearer.clone()), 200);
         assert_eq!(ask(&format!("/command/{first}"), bearer), 200);
         assert_eq!(ask("/canvas/nothing-here/proposals", String::new()), 401);
+        assert_eq!(ask("/inbox", String::new()), 401);
 
         // A public capability reads exactly one pad without the bearer token,
         // cannot reach authenticated writes, and stops returning the pad as

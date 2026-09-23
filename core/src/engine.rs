@@ -13,6 +13,7 @@ use crate::split::{split_statements, utf16_offset};
 
 /// Cells longer than this are cut so one huge JSON/BLOB value can't stall the UI.
 const MAX_CELL_CHARS: usize = 20_000;
+const MAX_NESTED_CELL_CHARS: usize = 250_000;
 
 #[derive(Debug, Serialize, Clone)]
 pub struct ColumnInfo {
@@ -191,6 +192,10 @@ fn append_rows(
         .iter()
         .map(|a| ArrayFormatter::try_new(a.as_ref(), opts).map_err(|e| e.to_string()))
         .collect::<Result<Vec<_>, _>>()?;
+    // Arrow's display formatter renders STRUCT/LIST as a lossy, non-JSON
+    // preview (`[{id: foo, ...}]`). Keep these values structured for the
+    // grid's inspector, including null fields and arbitrarily nested lists.
+    let nested: Vec<_> = batch.columns().iter().map(nested_values).collect();
     // One row past the limit is kept so the caller can tell the result was cut.
     let take = batch.num_rows().min((row_limit + 1).saturating_sub(rows.len()));
     for r in 0..take {
@@ -199,19 +204,28 @@ fn append_rows(
             .iter()
             .zip(&formatters)
             .zip(logical)
-            .map(|((col, f), id)| {
+            .zip(&nested)
+            .map(|(((col, f), id), structured)| {
                 if col.is_null(r) {
                     None
                 } else {
-                    let mut s = match (id, binary_value(col.as_ref(), r)) {
-                        (LogicalTypeId::Blob, Some(bytes)) => blob_text(bytes),
-                        (LogicalTypeId::Bit, Some(bytes)) => bit_text(bytes),
-                        _ => f.value(r).to_string(),
-                    };
-                    if s.len() > MAX_CELL_CHARS {
-                        let cut = s.char_indices().nth(MAX_CELL_CHARS).map_or(s.len(), |(i, _)| i);
-                        s.truncate(cut);
-                        s.push('…');
+                    let mut s = structured.as_ref().and_then(|values| values.get(r)).and_then(Clone::clone)
+                        .unwrap_or_else(|| match (id, binary_value(col.as_ref(), r)) {
+                            (LogicalTypeId::Blob, Some(bytes)) => blob_text(bytes),
+                            (LogicalTypeId::Bit, Some(bytes)) => bit_text(bytes),
+                            _ => f.value(r).to_string(),
+                        });
+                    let limit = if structured.is_some() { MAX_NESTED_CELL_CHARS } else { MAX_CELL_CHARS };
+                    if s.len() > limit {
+                        if structured.is_some() {
+                            // A partial JSON object would look complete in the
+                            // inspector but fail to parse. Be explicit instead.
+                            s = format!("Nested value exceeds {limit} bytes; narrow it with UNNEST");
+                        } else {
+                            let cut = s.char_indices().nth(MAX_CELL_CHARS).map_or(s.len(), |(i, _)| i);
+                            s.truncate(cut);
+                            s.push('…');
+                        }
                     }
                     Some(s)
                 }
@@ -220,6 +234,23 @@ fn append_rows(
         rows.push(row);
     }
     Ok(())
+}
+
+fn nested_values(col: &std::sync::Arc<dyn Array>) -> Option<Vec<Option<String>>> {
+    use arrow::datatypes::{Field, Schema};
+    use arrow::json::writer::{JsonArray, WriterBuilder};
+    use serde_json::{Map, Value};
+    if !matches!(col.data_type(), DataType::Struct(_) | DataType::List(_) | DataType::LargeList(_)
+        | DataType::FixedSizeList(_, _) | DataType::ListView(_) | DataType::LargeListView(_) | DataType::Map(_, _)) {
+        return None;
+    }
+    let schema = Arc::new(Schema::new(vec![Field::new("value", col.data_type().clone(), true)]));
+    let one_column = RecordBatch::try_new(schema, vec![col.clone()]).ok()?;
+    let mut writer = WriterBuilder::new().with_explicit_nulls(true).build::<_, JsonArray>(Vec::new());
+    writer.write(&one_column).ok()?;
+    writer.finish().ok()?;
+    let rows: Vec<Map<String, Value>> = serde_json::from_slice(&writer.into_inner()).ok()?;
+    Some(rows.into_iter().map(|row| row.get("value").map(Value::to_string)).collect())
 }
 
 fn binary_value(col: &dyn Array, r: usize) -> Option<&[u8]> {
@@ -340,6 +371,19 @@ mod tests {
         assert_eq!(rs.columns[0].type_name, "INTEGER");
         assert!(rs.columns[0].numeric);
         assert_eq!(rs.rows, vec![vec![Some("1".into()), Some("x".into())], vec![Some("2".into()), None]]);
+    }
+
+    #[test]
+    fn nested_results_keep_full_json_and_null_fields() {
+        let e = Engine::open_in_memory().unwrap();
+        let sql = "SELECT [{'id':'basic_info', 'name':NULL, 'sections':[{'id':'about'}]}] AS categories";
+        let result = e.run(sql, 10);
+        assert!(result.error.is_none(), "{:?}", result.error);
+        let value = result.result.unwrap().rows[0][0].clone().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&value).unwrap();
+        assert_eq!(parsed[0]["id"], "basic_info");
+        assert!(parsed[0]["name"].is_null());
+        assert_eq!(parsed[0]["sections"][0]["id"], "about");
     }
 
     #[test]

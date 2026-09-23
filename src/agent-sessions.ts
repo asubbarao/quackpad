@@ -25,6 +25,16 @@ const key = (s: Session) => `${s.source}\0${s.session_id}`;
 const messageKey = (m: Message) => `${m.file_name}\0${m.line_number}\0${m.type}\0${m.tool_use_id ?? ""}`;
 const shortPath = (path: string | null) => path?.split("/").filter(Boolean).slice(-2).join("/") || "unknown project";
 
+/** Only promote explicit SQL arguments from known query tools. Never guess from tool output. */
+function querySql(message: Message): string | null {
+  if (!message.tool_input || !message.tool_name || !/(sql|query|quack|duckdb)/i.test(message.tool_name)) return null;
+  try {
+    const input = JSON.parse(message.tool_input);
+    const sql = input?.sql ?? input?.query ?? input?.statement ?? input?.args?.sql ?? input?.request?.sql;
+    return typeof sql === "string" && sql.trim() ? sql : null;
+  } catch { return null; }
+}
+
 export class AgentSessions {
   private panel = byId("agent-sessions-panel");
   private toggle = byId("agent-sessions-toggle");
@@ -43,11 +53,11 @@ export class AgentSessions {
   private lastLoadedAt = new Map<string, string>();
   private offsets = new Map<string, number>();
   private hasEarlier = false;
-  private filter: "all" | "tools" = "all";
+  private filter: "all" | "tools" | "queries" = "queries";
   private busy = false;
   private nextOffset = 0;
 
-  constructor() {
+  constructor(private readonly populateQuery: (title: string, sql: string) => Promise<void>) {
     this.toggle.addEventListener("click", () => void this.show(this.panel.hidden));
     byId("agent-sessions-close").addEventListener("click", () => void this.show(false));
     this.earlier.addEventListener("click", () => void this.loadEarlier());
@@ -55,7 +65,7 @@ export class AgentSessions {
     this.filters.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-filter]");
       if (!button) return;
-      this.filter = button.dataset.filter === "tools" ? "tools" : "all";
+      this.filter = button.dataset.filter === "queries" ? "queries" : button.dataset.filter === "tools" ? "tools" : "all";
       this.filters.querySelectorAll("button").forEach((el) => el.setAttribute("aria-pressed", String(el === button)));
       this.renderMessages();
     });
@@ -198,6 +208,8 @@ export class AgentSessions {
     this.list.replaceChildren();
     for (const message of (id ? this.messages.get(id) : null) ?? []) {
       if (this.filter === "tools" && !message.tool_name && message.role !== "tool") continue;
+      const sql = querySql(message);
+      if (this.filter === "queries" && !sql) continue;
       const card = document.createElement("article");
       card.className = "agent-session-message";
       const title = document.createElement("div");
@@ -205,12 +217,31 @@ export class AgentSessions {
       title.textContent = `${message.role ?? message.type}${message.tool_name ? ` · ${message.tool_name}` : ""} · ${message.timestamp ?? "time unknown"}`;
       card.append(title);
       if (message.tool_input) {
-        const input = document.createElement("pre"); input.textContent = message.tool_input; card.append(input);
+        const input = document.createElement("pre"); input.textContent = sql ?? message.tool_input; card.append(input);
+      }
+      if (sql) {
+        const populate = document.createElement("button");
+        populate.type = "button";
+        populate.className = "agent-session-populate";
+        populate.textContent = "Open query in pad";
+        populate.addEventListener("click", async () => {
+          populate.disabled = true;
+          try {
+            await this.populateQuery(`Query from ${session?.source ?? "agent"} ${session?.session_id.slice(0, 8) ?? ""}`, sql);
+            this.status.textContent = "Query opened in a new pad. Review or edit it before running.";
+          } catch (error) { this.status.textContent = String(error); populate.disabled = false; }
+        });
+        card.append(populate);
       }
       if (message.content) {
         const content = document.createElement("pre"); content.textContent = message.content; card.append(content);
       }
       this.list.append(card);
+    }
+    if (session && this.filter === "queries" && !this.list.childElementCount) {
+      const empty = document.createElement("p");
+      empty.textContent = "No SQL query calls in the loaded messages. Load earlier messages or choose another session.";
+      this.list.append(empty);
     }
     this.earlier.hidden = !session || !this.hasEarlier;
   }

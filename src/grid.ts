@@ -190,7 +190,12 @@ export class ResultGrid {
           cell.classList.add("null");
           cell.textContent = "NULL";
         } else {
-          cell.textContent = v.length > 500 ? v.slice(0, 500) + "…" : v;
+          const preview = nestedPreview(v, rs.columns[c].type);
+          cell.textContent = preview ?? (v.length > 500 ? v.slice(0, 500) + "…" : v);
+          if (preview) {
+            cell.classList.add("nested");
+            cell.title = "Double-click or press Enter to inspect the full value";
+          }
           if (rs.columns[c].numeric) cell.classList.add("num");
         }
         if (sel && r >= sel.r0 && r <= sel.r1 && c >= sel.c0 && c <= sel.c1) cell.classList.add("selected");
@@ -226,6 +231,13 @@ export class ResultGrid {
     if ((e.target as HTMLElement).classList.contains("grid-resize")) return;
     const cell = this.cellAt(e);
     if (!cell || !this.data) return;
+    // Selecting a cell redraws the virtualized row, so the browser cannot
+    // deliver a normal dblclick to the original DOM node. Use click count.
+    if (cell.r >= 0 && e.detail >= 2) {
+      e.preventDefault();
+      this.openViewer(cell);
+      return;
+    }
     // Cells are re-rendered below, so focus the scroller explicitly rather
     // than relying on the (soon detached) click target.
     e.preventDefault();
@@ -272,7 +284,12 @@ export class ResultGrid {
     }
     this.viewer.innerHTML = "";
     const head = el("div", "grid-viewer-head");
-    head.textContent = `${rs.columns[cell.c].name} · row ${cell.r + 1} · Esc to close`;
+    const title = el("span", "");
+    title.textContent = `${rs.columns[cell.c].name} · row ${cell.r + 1} · Esc to close`;
+    const copy = el("button", "grid-viewer-copy");
+    copy.textContent = "Copy value";
+    copy.addEventListener("click", () => void navigator.clipboard.writeText(text));
+    head.append(title, copy);
     const pre = el("pre", "grid-viewer-body");
     pre.textContent = text;
     this.viewer.append(head, pre);
@@ -377,3 +394,13 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string): HTMLEle
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+
+function nestedPreview(value: string, type: string): string | null {
+  if (!(type.includes("STRUCT") || type.includes("MAP") || type.endsWith("[]") || type === "JSON")) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed)) return `▸ ${parsed.length} items · open`;
+    if (parsed && typeof parsed === "object") return `▸ ${Object.keys(parsed).length} fields · open`;
+  } catch { /* A non-JSON value keeps its exact preview. */ }
+  return null;
+}

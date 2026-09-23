@@ -203,6 +203,22 @@ await test("grid selection copies TSV", async () => {
   assert.equal(clip, "n\n1\n2");
 });
 
+await test("nested result cells open readable JSON and copy the full value", async () => {
+  await setText("select nested_result");
+  await runKey();
+  const cell = page.locator('.grid-body .grid-cell[data-r="0"][data-c="0"]');
+  await cell.waitFor();
+  assert.match(await cell.textContent(), /1 items · open/);
+  await cell.dblclick();
+  const shown = await page.locator(".grid-viewer-body").textContent();
+  assert.equal(JSON.parse(shown)[0].sections[0].id, "about");
+  assert.equal(JSON.parse(shown)[0].name, null);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.click(".grid-viewer-copy");
+  assert.equal(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))[0].id, "basic_info");
+  await page.keyboard.press("Escape");
+});
+
 await test("page autosaves", async () => {
   await setText("select 'autosaved'");
   await page.waitForTimeout(700);
@@ -644,6 +660,14 @@ await test("command palette drafts and sends an exact revision-bound agent reque
   assert.equal(message.recipient, "agent-session-17");
   assert.equal(await page.evaluate((id) => window.__mock.canvasRuns[id].length, canvasId), runsBefore, "drafting must not execute SQL");
   assert.match(await page.textContent(".canvas-message"), /human → agent-session-17 · rev \d+ .* · current/);
+  assert.match(await page.textContent(".canvas-message"), /Awaiting agent/);
+
+  await page.evaluate(async ({ id, message }) => window.__mock.ackInstruction(
+    id, message.revision, message.content_hash, message.start_utf16, message.end_utf16,
+    message.id, "Updated the pad with the requested SQL.", "agent"), { id: canvasId, message });
+  await page.waitForFunction(() => document.querySelector(".canvas-message .message-meta")?.textContent?.includes("✓ Seen by agent"));
+  assert.match(await page.textContent(".canvas-message .message-ack"), /Updated the pad/);
+  assert.equal(await page.locator("#canvas-strip .tab-request-check").count(),1);
 
   const forged = await page.evaluate(async ({ id, revision, start, end }) => {
     try { await window.__mock.sendMessage(id, revision, "forged", start, end, undefined, "agent", "forged source"); return "accepted"; }
@@ -828,6 +852,11 @@ await test("Agents opens four discovered chats and shows tool calls without runn
   assert.equal(await page.locator(".agent-session-choice").count(),4);
   for (let i=0;i<4;i++) await page.locator(".agent-session-choice").nth(i).click();
   assert.equal(await page.locator("#agent-session-tabs [role=tab]").count(),4);
+  assert.equal(await page.locator("#agent-session-filters [data-filter=queries]").getAttribute("aria-pressed"),"true");
+  assert.equal(await page.locator(".agent-session-populate").count(),1);
+  await page.locator(".agent-session-populate").click();
+  await page.waitForFunction(()=>Object.values(window.__mock.canvases).some(c=>c.sql === "SELECT 42"));
+  assert.equal(await page.evaluate(() => window.__mock.runs.length),before);
   await page.locator("#agent-session-filters [data-filter=tools]").click();
   assert.match(await page.textContent("#agent-session-messages"),/mcp__dev__sql/);
   assert.match(await page.textContent("#agent-session-messages"),/SELECT 42/);

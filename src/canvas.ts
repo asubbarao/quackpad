@@ -24,6 +24,8 @@ interface Tab {
   revision: number;
   contentHash: string;
   author: string;
+  client: string | null;
+  clientSessionId: string | null;
   saveTimer: number;
   saveTask: Promise<boolean> | null;
   conflict: SaveConflict | null;
@@ -317,6 +319,7 @@ export class CanvasManager {
     }
     try {
       await this.loadActivity(tab);
+      this.renderStrip();
       if (id === this.activeId) this.renderReview();
     } catch {
       // history refresh is best-effort
@@ -334,6 +337,15 @@ export class CanvasManager {
   async create(): Promise<void> {
     const title = `Canvas ${this.catalog.length + this.order.length + 1}`;
     const detail = await backend.canvasCreate(title, "");
+    await this.addTab(detail.id, detail.title, detail.sql, detail.revision, detail.content_hash, detail.author, detail.file_path ?? null);
+    this.activate(detail.id);
+    this.catalogOpen = false;
+    this.o.catalogEl.hidden = true;
+  }
+
+  /** Bring a query found in an agent session into an editable pad without running it. */
+  async createFromAgent(title: string, sql: string): Promise<void> {
+    const detail = await backend.canvasCreate(title, sql);
     await this.addTab(detail.id, detail.title, detail.sql, detail.revision, detail.content_hash, detail.author, detail.file_path ?? null);
     this.activate(detail.id);
     this.catalogOpen = false;
@@ -358,9 +370,14 @@ export class CanvasManager {
 
   private async addTab(id: string, title: string, sql: string, revision: number, contentHash: string, author: string, filePath: string | null): Promise<void> {
     const model = monaco.editor.createModel(sql, "sql", monaco.Uri.parse(`file:///canvas/${id}.sql`));
-    const tab: Tab = { id, title, model, viewState: null, savedText: sql, revision, contentHash, author, saveTimer: 0, saveTask: null, conflict: null, runs: [], reviews: [], proposals: [], messages: [], acknowledgements: [], lastRunId: null, filePath };
+    const tab: Tab = { id, title, model, viewState: null, savedText: sql, revision, contentHash, author, client: null, clientSessionId: null, saveTimer: 0, saveTask: null, conflict: null, runs: [], reviews: [], proposals: [], messages: [], acknowledgements: [], lastRunId: null, filePath };
     this.tabs.set(id, tab);
     this.order.push(id);
+    try {
+      const state = await backend.padAction({ action: "state", id });
+      tab.client = state.client ?? null;
+      tab.clientSessionId = state.client_session_id ?? null;
+    } catch { /* An older control surface may not expose origin metadata. */ }
     model.onDidChangeContent(() => {
       localStorage.setItem(`quackpad.draft.${id}`, JSON.stringify({sql:model.getValue(),revision:tab.revision}));
       monaco.editor.setModelMarkers(model, "run", []);
@@ -765,10 +782,26 @@ export class CanvasManager {
         const el = document.createElement("button");
         el.type = "button";
         el.className = "tab" + (id === this.activeId ? " active" : "") + (this.isDirty(id) ? " dirty" : "") + (tab.conflict ? " conflict" : "");
-        el.title = `${tab.title} · rev ${tab.revision}`;
+        const origin = tab.client ? `${tab.client} · ${tab.clientSessionId ?? "chat unknown"}` : "human or unknown client";
+        el.title = `${tab.title} · rev ${tab.revision}\nOrigin: ${origin}`;
         const label = document.createElement("span");
         label.textContent = tab.title;
         el.append(label);
+        if (tab.client) {
+          const source = document.createElement("span");
+          source.className = "tab-origin";
+          source.textContent = `${tab.client} · ${tab.clientSessionId ? tab.clientSessionId.slice(0, 8) : "chat unknown"}`;
+          el.append(source);
+        }
+        const requests = tab.messages.filter((message) => message.recipient);
+        const acknowledged = requests.filter((message) => tab.acknowledgements.some((ack) => ack.message_id === message.id));
+        if (acknowledged.length) {
+          const mark = document.createElement("span");
+          mark.className = "tab-request-check";
+          mark.textContent = "✓";
+          mark.title = `${acknowledged.length} of ${requests.length} agent requests acknowledged`;
+          el.append(mark);
+        }
         const x = document.createElement("span");
         x.className = "close";
         x.textContent = "×";
@@ -834,12 +867,14 @@ export class CanvasManager {
     }
     this.o.messagesList.replaceChildren(...[...tab.messages].reverse().map((message) => {
       const stale = this.isDirty(tab.id) || message.revision !== tab.revision || message.content_hash !== tab.contentHash;
+      const acknowledgement = [...tab.acknowledgements].reverse().find((ack) => ack.message_id === message.id);
       const card = element("article", `canvas-message${stale ? " stale" : ""}`);
       card.dataset.messageId = message.id;
       card.append(
-        element("div", "message-meta", `${message.author} → ${message.recipient ?? "all agents"} · rev ${message.revision} · ${message.content_hash} · ${stale ? "stale" : "current"}`),
+        element("div", "message-meta", `${message.author} → ${message.recipient ?? "all agents"} · rev ${message.revision} · ${message.content_hash} · ${stale ? "stale" : "current"} · ${acknowledgement ? `✓ Seen by ${acknowledgement.actor}` : "Awaiting agent"}`),
         element("div", "message-body", message.body),
       );
+      if (acknowledgement) card.append(element("div", "message-ack", acknowledgement.note));
       if (message.selection_sql != null) card.append(element("pre", "message-source", message.selection_sql));
       return card;
     }));
