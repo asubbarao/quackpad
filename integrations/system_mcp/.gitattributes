@@ -1,0 +1,2 @@
+# Unified patches deliberately contain space-prefixed context with source tabs.
+patches/*.patch -whitespace

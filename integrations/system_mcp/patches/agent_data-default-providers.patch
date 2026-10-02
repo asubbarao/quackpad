@@ -1,0 +1,343 @@
+diff --git a/src/conversations.rs b/src/conversations.rs
+index e1285d4..21b0842 100644
+--- a/src/conversations.rs
++++ b/src/conversations.rs
+@@ -1193,17 +1193,8 @@ impl TableFunc for Conversations {
+     }
+ 
+     fn load_rows(path: Option<&str>, source: Option<&str>) -> Vec<ConversationRow> {
+-        let base_path = utils::resolve_data_path(path);
+-        match detect::resolve_provider(&base_path, source) {
+-            Provider::Claude => Self::load_claude_rows(&base_path),
+-            Provider::ClaudeDesktop => Self::load_claude_desktop_rows(&base_path),
+-            Provider::Copilot => Self::load_copilot_rows(&base_path),
+-            Provider::Cursor => Self::load_cursor_rows(&base_path),
+-            Provider::Codex => Self::load_codex_rows(&base_path),
+-            Provider::Gemini => Self::load_gemini_rows(&base_path),
+-            Provider::Grok => Self::load_grok_rows(&base_path),
+-            Provider::Unknown => Vec::new(),
+-        }
++        let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
++        Self::load_rows_from_home(path, source, &home)
+     }
+ 
+     fn write_row(output: &mut DataChunkHandle, idx: usize, row: &ConversationRow) {
+@@ -1238,3 +1229,272 @@ impl TableFunc for Conversations {
+         vtab::set_varchar_opt(output, 28, idx, row.repository.as_deref());
+     }
+ }
++
++impl Conversations {
++    /// Standard roots for every provider supported by this table function.
++    /// The home argument is injectable so discovery tests never mutate process
++    /// HOME or provider-specific environment variables.
++    fn standard_provider_paths(home: &std::path::Path) -> Vec<(Provider, std::path::PathBuf)> {
++        vec![
++            (Provider::Claude, home.join(".claude")),
++            (
++                Provider::ClaudeDesktop,
++                home.join("Library/Application Support/Claude"),
++            ),
++            (Provider::Copilot, home.join(".copilot")),
++            (
++                Provider::Cursor,
++                home.join("Library/Application Support/Cursor/User/globalStorage/state.vscdb"),
++            ),
++            (Provider::Codex, home.join(".codex")),
++            (Provider::Gemini, home.join(".gemini")),
++            (Provider::Grok, home.join(".grok")),
++        ]
++    }
++
++    fn load_provider_rows(provider: Provider, base_path: &std::path::Path) -> Vec<ConversationRow> {
++        match provider {
++            Provider::Claude => Self::load_claude_rows(base_path),
++            Provider::ClaudeDesktop => Self::load_claude_desktop_rows(base_path),
++            Provider::Copilot => Self::load_copilot_rows(base_path),
++            Provider::Cursor => Self::load_cursor_rows(base_path),
++            Provider::Codex => Self::load_codex_rows(base_path),
++            Provider::Gemini => Self::load_gemini_rows(base_path),
++            Provider::Grok => Self::load_grok_rows(base_path),
++            Provider::Unknown => Vec::new(),
++        }
++    }
++
++    /// Load conversations with an injected home directory.
++    ///
++    /// An omitted path discovers every existing standard provider root. An
++    /// omitted path with an explicit source selects that provider's standard
++    /// root. An explicit path retains the previous auto-detect behavior.
++    fn load_rows_from_home(
++        path: Option<&str>,
++        source: Option<&str>,
++        home: &std::path::Path,
++    ) -> Vec<ConversationRow> {
++        if path.is_none() {
++            if let Some(source) = source {
++                let provider = detect::parse_source(source);
++                return Self::standard_provider_paths(home)
++                    .into_iter()
++                    .find(|(candidate, _)| *candidate == provider)
++                    .filter(|(_, base_path)| base_path.exists())
++                    .map(|(provider, base_path)| Self::load_provider_rows(provider, &base_path))
++                    .unwrap_or_default();
++            }
++
++            let mut rows = Vec::new();
++            for (provider, base_path) in Self::standard_provider_paths(home) {
++                if base_path.exists() {
++                    rows.extend(Self::load_provider_rows(provider, &base_path));
++                }
++            }
++            return rows;
++        }
++
++        let base_path = utils::resolve_data_path_from_home(path, home);
++        let provider = detect::resolve_provider(&base_path, source);
++        Self::load_provider_rows(provider, &base_path)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::fs;
++
++    fn fixture_home(label: &str) -> std::path::PathBuf {
++        let home = std::env::temp_dir().join(format!(
++            "agent-data-conversations-{label}-{}",
++            std::process::id()
++        ));
++        let _ = fs::remove_dir_all(&home);
++        fs::create_dir_all(&home).expect("create fixture home");
++        home
++    }
++
++    fn write_claude_fixture(home: &std::path::Path) {
++        let project = home.join(".claude/projects/-fixture");
++        fs::create_dir_all(&project).expect("create Claude project");
++        fs::write(
++            project.join("claude-session.jsonl"),
++            r#"{"type":"user","sessionId":"claude-session","cwd":"/claude","message":{"content":"hello Claude"}}
++"#,
++        )
++        .expect("write Claude fixture");
++    }
++
++    fn write_claude_desktop_fixture(home: &std::path::Path) {
++        let project = home.join(
++            "Library/Application Support/Claude/local-agent-mode-sessions/workspace/.claude/projects/-fixture",
++        );
++        fs::create_dir_all(&project).expect("create Claude Desktop project");
++        fs::write(
++            project.join("desktop-session.jsonl"),
++            r#"{"type":"user","sessionId":"desktop-session","cwd":"/desktop","message":{"content":"hello Desktop"}}
++"#,
++        )
++        .expect("write Claude Desktop fixture");
++    }
++
++    fn write_copilot_fixture(home: &std::path::Path) {
++        let session = home.join(".copilot/session-state/copilot-session");
++        fs::create_dir_all(&session).expect("create Copilot session directory");
++        fs::write(
++            session.join("events.jsonl"),
++            r#"{"type":"user.message","id":"copilot-row","data":{"content":"hello Copilot"}}
++"#,
++        )
++        .expect("write Copilot fixture");
++    }
++
++    fn write_cursor_fixture(home: &std::path::Path) {
++        let cursor = home.join(
++            "Library/Application Support/Cursor/User/globalStorage/state.vscdb",
++        );
++        fs::create_dir_all(cursor.parent().expect("Cursor parent directory"))
++            .expect("create Cursor directory");
++        fs::copy(
++            concat!(env!("CARGO_MANIFEST_DIR"), "/test/data_cursor/state.vscdb"),
++            cursor,
++        )
++        .expect("copy Cursor fixture");
++    }
++
++    fn write_gemini_fixture(home: &std::path::Path) {
++        let chats = home.join(".gemini/tmp/gemini-project/chats");
++        fs::create_dir_all(&chats).expect("create Gemini chat directory");
++        fs::write(
++            chats.join("session-20260921-gemini.json"),
++            r#"{"sessionId":"gemini-session","messages":[{"id":"gemini-row","type":"user","content":"hello Gemini"}]}
++"#,
++        )
++        .expect("write Gemini fixture");
++    }
++
++    fn write_grok_fixture(home: &std::path::Path) {
++        let session = home.join(".grok/sessions/%2Fsynthetic%2Fproject/grok-session");
++        fs::create_dir_all(&session).expect("create Grok session directory");
++        fs::write(
++            session.join("chat_history.jsonl"),
++            r#"{"type":"user","content":"hello Grok"}
++"#,
++        )
++        .expect("write Grok fixture");
++    }
++
++    fn write_codex_fixture(home: &std::path::Path) {
++        let day = home.join(".codex/sessions/2026/09/21");
++        fs::create_dir_all(&day).expect("create Codex session directory");
++        fs::write(
++            day.join("rollout-2026-09-21T00-00-00-00000000-0000-0000-0000-000000000001.jsonl"),
++            r#"{"type":"session_meta","timestamp":"2026-09-21T00:00:00Z","payload":{"id":"00000000-0000-0000-0000-000000000001","cwd":"/codex"}}
++{"type":"response_item","timestamp":"2026-09-21T00:00:01Z","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello Codex"}]}}
++"#,
++        )
++        .expect("write Codex fixture");
++    }
++
++    #[test]
++    fn standard_roots_cover_every_supported_provider() {
++        let home = fixture_home("all-roots");
++        let roots = Conversations::standard_provider_paths(&home);
++        let providers: Vec<_> = roots.iter().map(|(provider, _)| *provider).collect();
++        assert_eq!(roots.len(), 7);
++        assert!(providers.contains(&Provider::Claude));
++        assert!(providers.contains(&Provider::ClaudeDesktop));
++        assert!(providers.contains(&Provider::Copilot));
++        assert!(providers.contains(&Provider::Cursor));
++        assert!(providers.contains(&Provider::Codex));
++        assert!(providers.contains(&Provider::Gemini));
++        assert!(providers.contains(&Provider::Grok));
++        assert!(roots.iter().all(|(_, path)| !path.exists()));
++        fs::remove_dir_all(home).expect("remove fixture home");
++    }
++
++    #[test]
++    fn no_arg_discovery_reads_all_present_roots_and_skips_missing() {
++        let home = fixture_home("default");
++        write_claude_fixture(&home);
++        write_claude_desktop_fixture(&home);
++        write_copilot_fixture(&home);
++        write_cursor_fixture(&home);
++        write_codex_fixture(&home);
++        write_gemini_fixture(&home);
++        write_grok_fixture(&home);
++
++        let rows = Conversations::load_rows_from_home(None, None, &home);
++        let expected = [
++            ("claude", "claude-session", "hello Claude"),
++            ("claude-desktop", "desktop-session", "hello Desktop"),
++            ("copilot", "copilot-session", "hello Copilot"),
++            (
++                "cursor",
++                "comp-1111-0000-0000-0000-000000000001",
++                "Please add a hello() function to hello.py.",
++            ),
++            (
++                "codex",
++                "00000000-0000-0000-0000-000000000001",
++                "hello Codex",
++            ),
++            ("gemini", "gemini-session", "hello Gemini"),
++            ("grok", "grok-session", "hello Grok"),
++        ];
++        assert_eq!(rows.len(), 8, "all seven roots should contribute messages");
++        for (source, session_id, content) in expected {
++            assert_eq!(
++                rows.iter()
++                    .filter(|row| {
++                        row.source == source
++                            && row.session_id == session_id
++                            && row.message_content.as_deref() == Some(content)
++                    })
++                    .count(),
++                1,
++                "missing exact provenance for {source}/{session_id}"
++            );
++        }
++        fs::remove_dir_all(home).expect("remove fixture home");
++    }
++
++    #[test]
++    fn no_arg_discovery_skips_missing_standard_roots() {
++        let home = fixture_home("missing-roots");
++        write_claude_fixture(&home);
++        write_codex_fixture(&home);
++
++        let rows = Conversations::load_rows_from_home(None, None, &home);
++        assert_eq!(rows.len(), 2);
++        assert!(rows.iter().all(|row| row.source == "claude" || row.source == "codex"));
++        fs::remove_dir_all(home).expect("remove fixture home");
++    }
++
++    #[test]
++    fn explicit_path_does_not_mix_other_standard_roots() {
++        let home = fixture_home("explicit-path");
++        write_claude_fixture(&home);
++        write_codex_fixture(&home);
++
++        let claude_path = home.join(".claude").to_string_lossy().to_string();
++        let rows = Conversations::load_rows_from_home(Some(&claude_path), None, &home);
++        assert_eq!(rows.len(), 1);
++        assert!(rows.iter().all(|row| row.source == "claude"));
++        fs::remove_dir_all(home).expect("remove fixture home");
++    }
++
++    #[test]
++    fn explicit_source_selects_its_standard_root() {
++        let home = fixture_home("explicit-source");
++        write_claude_fixture(&home);
++        write_codex_fixture(&home);
++
++        let rows = Conversations::load_rows_from_home(None, Some("codex"), &home);
++        assert_eq!(rows.len(), 1);
++        assert!(rows.iter().all(|row| row.source == "codex"));
++        fs::remove_dir_all(home).expect("remove fixture home");
++    }
++}
+diff --git a/src/utils.rs b/src/utils.rs
+index ac99d50..c6d89ee 100644
+--- a/src/utils.rs
++++ b/src/utils.rs
+@@ -1,24 +1,29 @@
+ use std::path::{Path, PathBuf};
+ 
+-/// Resolve a data directory path.
+-/// If path is provided, expand ~ and return it.
+-/// If no path, default to ~/.claude (legacy default).
++/// Resolve a data directory path using the process home directory.
++/// If path is provided, expand ~ and return it. If no path is provided, keep
++/// the historical Claude default used by the other table functions.
+ pub fn resolve_data_path(path: Option<&str>) -> PathBuf {
++    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
++    resolve_data_path_from_home(path, &home)
++}
++
++/// Resolve a data directory path against an injected home directory.
++///
++/// Conversation discovery uses this helper in tests so fixtures do not need
++/// to mutate HOME or CODEX_HOME.
++pub fn resolve_data_path_from_home(path: Option<&str>, home: &Path) -> PathBuf {
+     match path {
+-        Some(p) => expand_tilde(p),
+-        None => {
+-            let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+-            home.join(".claude")
+-        }
++        Some(p) => expand_tilde_from_home(p, home),
++        None => home.join(".claude"),
+     }
+ }
+ 
+-/// Expand ~ at the start of a path to the user's home directory.
+-fn expand_tilde(path: &str) -> PathBuf {
++/// Expand ~ at the start of a path to the supplied home directory.
++fn expand_tilde_from_home(path: &str, home: &Path) -> PathBuf {
+     if path.starts_with("~/") || path == "~" {
+-        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+         if path == "~" {
+-            home
++            home.to_path_buf()
+         } else {
+             home.join(&path[2..])
+         }

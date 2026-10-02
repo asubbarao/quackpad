@@ -1,0 +1,571 @@
+--- a/src/duckdb_mcp_extension.cpp
++++ b/src/duckdb_mcp_extension.cpp
+@@ -699,6 +699,17 @@
+ 
+ 				// Parse default result format
+ 				server_config.default_result_format = JSONUtils::GetString(root, "default_result_format", "json");
++
++				// Full SQL/file-reader access is deliberately opt-in for trusted local agents.
++				val = yyjson_obj_get(root, "trusted_local_sql");
++				if (val && yyjson_is_bool(val)) {
++					server_config.trusted_local_sql = yyjson_get_bool(val);
++				}
++				int64_t configured_limit = JSONUtils::GetInt(root, "default_query_limit", 0);
++				if (configured_limit < 0) {
++					throw InvalidInputException("default_query_limit must be non-negative");
++				}
++				server_config.default_query_limit = static_cast<idx_t>(configured_limit);
+ 			}
+ 		}
+ 
+--- a/src/include/duckdb_mcp_config.hpp
++++ b/src/include/duckdb_mcp_config.hpp
+@@ -20,6 +20,10 @@
+ 	bool expose_views = true;
+ 	bool expose_macros = true;
+ 	bool allow_write_queries = true;
++	// Trusted local agents may use the full SQL surface, including file readers.
++	// Keep this opt-in so the default MCP surface remains read-only and bounded.
++	bool trusted_local_sql = false;
++	idx_t default_query_limit = 0;
+ 	string transport = "stdio";
+ 	unordered_map<string, Value> custom_settings;
+ 	bool config_mode = false;
+--- a/src/include/server/mcp_server.hpp
++++ b/src/include/server/mcp_server.hpp
+@@ -60,6 +60,8 @@
+ 	vector<string> allowed_queries;        // SQL query allowlist (empty = all allowed)
+ 	vector<string> denied_queries;         // SQL query denylist
+ 	string default_result_format = "json"; // Default format for query results ("json", "jsonl", "csv", "markdown")
++	bool trusted_local_sql = false;         // Full SQL/file-reader access for a trusted local agent
++	idx_t default_query_limit = 0;          // 0 preserves upstream unlimited-query behavior
+ 	uint32_t max_connections = 10;         // Maximum concurrent connections
+ 	uint32_t request_timeout_seconds = 30; // Request timeout
+ 	uint32_t max_requests = 0;             // Maximum requests before shutdown (0 = unlimited)
+--- a/src/include/server/tool_handlers.hpp
++++ b/src/include/server/tool_handlers.hpp
+@@ -75,15 +75,18 @@
+ class QueryToolHandler : public ToolHandler {
+ public:
+ 	QueryToolHandler(DatabaseInstance &db, const vector<string> &allowed_queries = {},
+-	                 const vector<string> &denied_queries = {}, const string &default_format = "json");
++	                 const vector<string> &denied_queries = {}, const string &default_format = "json",
++	                 bool trusted_local_sql = false, idx_t default_query_limit = 0);
+ 
+ 	CallToolResult Execute(const Value &arguments) override;
+ 	string GetName() const override {
+ 		return "query";
+ 	}
+ 	string GetDescription() const override {
+-		return "Execute a read-only SQL query and return results. "
+-		       "Supported formats: json (default), jsonl, csv, markdown.";
++		return trusted_local_sql
++		           ? "Execute trusted local SQL and return results, including file readers and writes. "
++		             "Supported formats: json (default), jsonl, csv, markdown."
++		           : "Execute a read-only SQL query and return results. Supported formats: json (default), jsonl, csv, markdown.";
+ 	}
+ 	ToolInputSchema GetInputSchema() const override;
+ 
+@@ -92,6 +95,8 @@
+ 	vector<string> allowed_queries;
+ 	vector<string> denied_queries;
+ 	string default_result_format;
++	bool trusted_local_sql;
++	idx_t default_query_limit;
+ 
+ 	string FormatResult(QueryResult &result, const string &format) const;
+ };
+@@ -271,15 +276,17 @@
+ class ExecuteToolHandler : public ToolHandler {
+ public:
+ 	ExecuteToolHandler(DatabaseInstance &db, bool allow_ddl = true, bool allow_dml = true, bool allow_load = false,
+-	                   bool allow_attach = false, bool allow_set = false);
++	                   bool allow_attach = false, bool allow_set = false, bool trusted_local_sql = false,
++	                   idx_t default_query_limit = 0);
+ 
+ 	CallToolResult Execute(const Value &arguments) override;
+ 	string GetName() const override {
+ 		return "execute";
+ 	}
+ 	string GetDescription() const override {
+-		return "Execute DDL (CREATE, DROP, ALTER) or DML (INSERT, UPDATE, DELETE) statements. "
+-		       "Returns affected row count for DML, success status for DDL.";
++		return trusted_local_sql
++		           ? "Execute trusted local SQL and return result rows."
++		           : "Execute DDL (CREATE, DROP, ALTER) or DML (INSERT, UPDATE, DELETE) statements and return result rows.";
+ 	}
+ 	ToolInputSchema GetInputSchema() const override;
+ 
+@@ -290,6 +297,8 @@
+ 	bool allow_load;   // LOAD, UPDATE_EXTENSIONS
+ 	bool allow_attach; // ATTACH, DETACH, COPY_DATABASE
+ 	bool allow_set;    // SET, VARIABLE_SET, PRAGMA
++	bool trusted_local_sql;
++	idx_t default_query_limit;
+ 
+ 	// Uses DuckDB's StatementType enum for robust statement classification
+ 	bool IsSafeDDLStatement(StatementType type) const;
+--- a/src/json_utils.cpp
++++ b/src/json_utils.cpp
+@@ -194,10 +194,12 @@
+ 		}
+ 		return obj;
+ 	}
+-	case LogicalTypeId::LIST: {
+-		// Convert LIST to JSON array
++	case LogicalTypeId::LIST:
++	case LogicalTypeId::ARRAY: {
++		// Preserve both variable-length lists and fixed arrays, including nested values.
+ 		yyjson_mut_val *arr = CreateArray(doc);
+-		auto &list_values = ListValue::GetChildren(value);
++		auto &list_values = value.type().id() == LogicalTypeId::ARRAY ? ArrayValue::GetChildren(value)
++		                                                         : ListValue::GetChildren(value);
+ 		for (auto &item : list_values) {
+ 			yyjson_mut_val *item_val = ValueToJSON(doc, item);
+ 			ArrayAdd(doc, arr, item_val);
+--- a/src/protocol/mcp_message.cpp
++++ b/src/protocol/mcp_message.cpp
+@@ -6,6 +6,28 @@
+ #include "json_utils.hpp"
+ 
+ namespace duckdb {
++
++static Value ParseJSONRPCID(yyjson_val *id_val) {
++	if (!id_val || yyjson_is_null(id_val)) {
++		return Value();
++	}
++	if (yyjson_is_str(id_val)) {
++		return Value(string(yyjson_get_str(id_val), yyjson_get_len(id_val)));
++	}
++	if (yyjson_is_sint(id_val)) {
++		return Value(yyjson_get_sint(id_val));
++	}
++	if (yyjson_is_uint(id_val)) {
++		return Value::UBIGINT(yyjson_get_uint(id_val));
++	}
++	if (yyjson_is_real(id_val)) {
++		return Value(yyjson_get_real(id_val));
++	}
++	if (yyjson_is_bool(id_val)) {
++		return Value(yyjson_get_bool(id_val));
++	}
++	return Value();
++}
+ 
+ MCPMessage MCPMessage::CreateRequest(const string &method, const Value &params, const Value &id) {
+ 	MCPMessage msg;
+@@ -241,13 +263,7 @@
+ 			if (id_val) {
+ 				msg.type = MCPMessageType::REQUEST;
+ 				// Convert JSON value to DuckDB Value
+-				if (yyjson_is_str(id_val)) {
+-					msg.id = Value(JSONUtils::GetString(root, "id"));
+-				} else if (yyjson_is_int(id_val)) {
+-					msg.id = Value(JSONUtils::GetInt(root, "id"));
+-				} else {
+-					msg.id = Value(JSONUtils::GetString(root, "id"));
+-				}
++				msg.id = ParseJSONRPCID(id_val);
+ 			} else {
+ 				msg.type = MCPMessageType::NOTIFICATION;
+ 			}
+@@ -285,13 +301,7 @@
+ 
+ 			// Extract ID
+ 			if (id_val) {
+-				if (yyjson_is_str(id_val)) {
+-					msg.id = Value(JSONUtils::GetString(root, "id"));
+-				} else if (yyjson_is_int(id_val)) {
+-					msg.id = Value(JSONUtils::GetInt(root, "id"));
+-				} else {
+-					msg.id = Value(JSONUtils::GetString(root, "id"));
+-				}
++				msg.id = ParseJSONRPCID(id_val);
+ 			}
+ 
+ 		} else if (result_val) {
+@@ -310,13 +320,7 @@
+ 
+ 			// Extract ID
+ 			if (id_val) {
+-				if (yyjson_is_str(id_val)) {
+-					msg.id = Value(JSONUtils::GetString(root, "id"));
+-				} else if (yyjson_is_int(id_val)) {
+-					msg.id = Value(JSONUtils::GetInt(root, "id"));
+-				} else {
+-					msg.id = Value(JSONUtils::GetString(root, "id"));
+-				}
++				msg.id = ParseJSONRPCID(id_val);
+ 			}
+ 		}
+ 
+--- a/src/result_formatter.cpp
++++ b/src/result_formatter.cpp
+@@ -1,5 +1,6 @@
+ #include "result_formatter.hpp"
+ #include "duckdb_compat.hpp"
++#include "json_utils.hpp"
+ 
+ namespace duckdb {
+ 
+@@ -111,6 +112,17 @@
+ 	}
+ 	if (type.id() == LogicalTypeId::BOOLEAN) {
+ 		out += value.GetValue<bool>() ? "true" : "false";
++		return;
++	}
++	// Preserve nested DuckDB values as JSON values. ToString() is lossy for
++	// LIST/ARRAY/STRUCT/MAP and turns array_agg/struct_pack results into strings.
++	if (type.id() == LogicalTypeId::LIST || type.id() == LogicalTypeId::ARRAY || type.id() == LogicalTypeId::STRUCT ||
++	    type.id() == LogicalTypeId::MAP || (type.id() == LogicalTypeId::VARCHAR && type.GetAlias() == "JSON")) {
++		auto doc = JSONUtils::CreateDocument();
++		auto json_value = JSONUtils::ValueToJSON(doc, value);
++		yyjson_mut_doc_set_root(doc, json_value);
++		out += JSONUtils::Serialize(doc);
++		JSONUtils::FreeDocument(doc);
+ 		return;
+ 	}
+ 	out += "\"" + ResultFormatter::EscapeJsonString(value.ToString()) + "\"";
+--- a/src/server/http_server_transport.cpp
++++ b/src/server/http_server_transport.cpp
+@@ -1,4 +1,5 @@
+ #include "server/http_server_transport.hpp"
++#include "protocol/mcp_message.hpp"
+ 
+ // Include httplib from DuckDB's third_party
+ // Note: This must be included before other headers that might conflict
+@@ -136,9 +137,22 @@
+ 			}
+ 		}
+ 
++		// Notifications are accepted without a response body. Streamable HTTP
++		// clients use 202 to distinguish this from a JSON-RPC response.
++		bool is_notification = false;
++		try {
++			is_notification = MCPMessage::FromJSON(req.body).IsNotification();
++		} catch (...) {
++			// Let the request handler produce the normal JSON-RPC parse error.
++		}
++
+ 		// Process the MCP request
+ 		try {
+ 			string response = request_handler(req.body);
++			if (is_notification) {
++				res.status = 202;
++				return;
++			}
+ 			res.set_content(response, "application/json");
+ 		} catch (const std::exception &e) {
+ 			// Log full error internally but return a generic message to the client
+@@ -155,6 +169,10 @@
+ 
+ 	// Alternative MCP endpoint
+ 	server.Post("/mcp", mcp_handler);
++	server.Get("/mcp", [](const CPPHTTPLIB_NAMESPACE::Request &, CPPHTTPLIB_NAMESPACE::Response &res) {
++		res.status = 405;
++		res.set_header("Allow", "POST");
++	});
+ 
+ 	// Health check endpoint (conditionally enabled, optionally auth-protected)
+ 	if (config.enable_health_endpoint) {
+--- a/src/server/mcp_server.cpp
++++ b/src/server/mcp_server.cpp
+@@ -570,9 +570,31 @@
+ 
+ 	Value server_info = Value::STRUCT({{"name", Value("DuckDB MCP Server")}, {"version", Value(DUCKDB_MCP_VERSION)}});
+ 
++	// Negotiate the protocol version instead of always answering with the legacy
++	// version. These are the versions supported by the native streamable HTTP
++	// endpoint; unknown versions fall back to the legacy baseline.
++	string requested_version;
++	if (request.params.type().id() == LogicalTypeId::VARCHAR) {
++		try {
++			auto doc = JSONUtils::Parse(request.params.ToString());
++			requested_version = JSONUtils::GetString(yyjson_doc_get_root(doc), "protocolVersion");
++			JSONUtils::FreeDocument(doc);
++		} catch (...) {
++			requested_version.clear();
++		}
++	}
++	static const vector<string> supported_versions = {"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"};
++	string negotiated_version = "2024-11-05";
++	for (const auto &version : supported_versions) {
++		if (requested_version == version) {
++			negotiated_version = version;
++			break;
++		}
++	}
++
+ 	// MCP initialize response requires protocolVersion, serverInfo, and capabilities at top level
+ 	Value result = Value::STRUCT(
+-	    {{"protocolVersion", Value("2024-11-05")}, {"serverInfo", server_info}, {"capabilities", capabilities}});
++	    {{"protocolVersion", Value(negotiated_version)}, {"serverInfo", server_info}, {"capabilities", capabilities}});
+ 
+ 	return MCPMessage::CreateResponse(result, request.id);
+ }
+@@ -779,7 +801,8 @@
+ void MCPServer::RegisterBuiltinTools() {
+ 	if (config.enable_query_tool) {
+ 		auto query_tool = make_shared_ptr<QueryToolHandler>(*config.db_instance, config.allowed_queries,
+-		                                                    config.denied_queries, config.default_result_format);
++		                                                    config.denied_queries, config.default_result_format,
++		                                                    config.trusted_local_sql, config.default_query_limit);
+ 		tool_registry.RegisterTool("query", std::move(query_tool));
+ 	}
+ 
+@@ -808,7 +831,8 @@
+ 	if (config.enable_execute_tool) {
+ 		auto execute_tool = make_shared_ptr<ExecuteToolHandler>(*config.db_instance, config.execute_allow_ddl,
+ 		                                                        config.execute_allow_dml, config.execute_allow_load,
+-		                                                        config.execute_allow_attach, config.execute_allow_set);
++		                                                        config.execute_allow_attach, config.execute_allow_set,
++		                                                        config.trusted_local_sql, config.default_query_limit);
+ 		tool_registry.RegisterTool("execute", std::move(execute_tool));
+ 	}
+ }
+--- a/src/server/tool_handlers.cpp
++++ b/src/server/tool_handlers.cpp
+@@ -3,6 +3,9 @@
+ #include "duckdb/common/string_util.hpp"
+ #include "duckdb/main/appender.hpp"
+ #include "duckdb/parser/keyword_helper.hpp"
++#include "duckdb/parser/statement/select_statement.hpp"
++#include "duckdb/parser/result_modifier.hpp"
++#include "duckdb/parser/expression/constant_expression.hpp"
+ #include "duckdb_compat.hpp"
+ #include "json_utils.hpp"
+ #include "result_formatter.hpp"
+@@ -224,9 +227,50 @@
+ //===--------------------------------------------------------------------===//
+ 
+ QueryToolHandler::QueryToolHandler(DatabaseInstance &db, const vector<string> &allowed_queries,
+-                                   const vector<string> &denied_queries, const string &default_format)
++                                   const vector<string> &denied_queries, const string &default_format,
++                                   bool trusted_local_sql, idx_t default_query_limit)
+     : db_instance(db), allowed_queries(allowed_queries), denied_queries(denied_queries),
+-      default_result_format(default_format) {
++      default_result_format(default_format), trusted_local_sql(trusted_local_sql), default_query_limit(default_query_limit) {
++}
++
++static bool HasTopLevelLimit(const QueryNode &node) {
++	for (const auto &modifier : node.modifiers) {
++		if ((modifier->type == ResultModifierType::LIMIT_MODIFIER &&
++		     modifier->Cast<LimitModifier>().limit) ||
++		    (modifier->type == ResultModifierType::LIMIT_PERCENT_MODIFIER &&
++		     modifier->Cast<LimitPercentModifier>().limit)) {
++			return true;
++		}
++	}
++	return false;
++}
++
++static string AddDefaultQueryLimit(vector<unique_ptr<SQLStatement>> &statements, idx_t limit, bool &applied) {
++	applied = false;
++	if (limit == 0) {
++		return "";
++	}
++	if (statements.size() != 1 || statements[0]->type != StatementType::SELECT_STATEMENT) {
++		return "";
++	}
++	auto *select = dynamic_cast<SelectStatement *>(statements[0].get());
++	if (!select || !select->node || HasTopLevelLimit(*select->node)) {
++		return "";
++	}
++	// OFFSET alone is represented by a LimitModifier with a null limit.
++	// Complete that modifier so its offset survives and no second limit is added.
++	for (auto &existing : select->node->modifiers) {
++		if (existing->type == ResultModifierType::LIMIT_MODIFIER) {
++			existing->Cast<LimitModifier>().limit = make_uniq<ConstantExpression>(Value::UBIGINT(limit));
++			applied = true;
++			return select->ToString();
++		}
++	}
++	auto modifier = make_uniq<LimitModifier>();
++	modifier->limit = make_uniq<ConstantExpression>(Value::UBIGINT(limit));
++	select->node->modifiers.push_back(std::move(modifier));
++	applied = true;
++	return select->ToString();
+ }
+ 
+ CallToolResult QueryToolHandler::Execute(const Value &arguments) {
+@@ -256,23 +300,26 @@
+ 			                             "'. Supported formats: " + ResultFormatter::GetSupportedFormatsList());
+ 		}
+ 
+-		// Enforce read-only: parse the statement and validate its type
++		// Extract first so a multi-statement request is rejected before any statement
++		// can execute. This is especially important for trusted local SQL.
+ 		Connection conn(db_instance);
+-		auto prepared = conn.Prepare(sql);
+-		if (prepared->HasError()) {
+-			return CallToolResult::Error("SQL error: " + prepared->GetError());
+-		}
+-
+-		StatementType stmt_type = prepared->GetStatementType();
+-
+-		if (!IsReadOnlyStatementType(stmt_type)) {
++		auto statements = conn.ExtractStatements(sql);
++		if (statements.empty()) {
++			return CallToolResult::Error("No SQL statement found");
++		}
++		if (statements.size() != 1) {
++			return CallToolResult::Error("Query tool accepts exactly one SQL statement");
++		}
++		StatementType stmt_type = statements[0]->type;
++
++		if (!trusted_local_sql && !IsReadOnlyStatementType(stmt_type)) {
+ 			string type_name = StatementTypeToString(stmt_type);
+ 			return CallToolResult::Error("Query tool only allows read-only statements (got " + type_name +
+ 			                             "). Use the execute tool for DDL/DML operations.");
+ 		}
+ 
+ 		// Deny file-reaching functions: a "read-only" SELECT must not read local files.
+-		{
++		if (!trusted_local_sql) {
+ 			string matched_fn;
+ 			if (ReferencesFileAccessFunction(sql, matched_fn)) {
+ 				return CallToolResult::Error("Query references a disallowed file-access function ('" + matched_fn +
+@@ -281,11 +328,21 @@
+ 		}
+ 
+ 		// Additional security check: validate against allowlist/denylist
+-		if (!IsQueryAllowedByType(stmt_type, allowed_queries, denied_queries)) {
++		if (!trusted_local_sql && !IsQueryAllowedByType(stmt_type, allowed_queries, denied_queries)) {
+ 			return CallToolResult::Error("Query not allowed by security policy");
+ 		}
+ 
+-		// Execute the validated read-only query
++		// Add a cap only to the outer query node. Nested LIMIT clauses remain
++		// semantic parts of the query, and an explicit outer LIMIT 0 is preserved.
++		bool applied_limit = false;
++		string executable_sql = AddDefaultQueryLimit(statements, default_query_limit, applied_limit);
++		if (executable_sql.empty()) {
++			executable_sql = sql;
++		}
++		auto prepared = conn.Prepare(executable_sql);
++		if (prepared->HasError()) {
++			return CallToolResult::Error("SQL error: " + prepared->GetError());
++		}
+ 		auto result = prepared->Execute();
+ 
+ 		if (result->HasError()) {
+@@ -294,6 +351,10 @@
+ 
+ 		// Format result
+ 		string formatted_result = FormatResult(*result, format);
++		if (applied_limit && format == "json") {
++			formatted_result = "{\"rows\":" + formatted_result + ",\"applied_limit\":" +
++			                   std::to_string(default_query_limit) + "}";
++		}
+ 		return CallToolResult::Success(Value(formatted_result));
+ 
+ 	} catch (const std::exception &e) {
+@@ -1522,9 +1583,10 @@
+ //===--------------------------------------------------------------------===//
+ 
+ ExecuteToolHandler::ExecuteToolHandler(DatabaseInstance &db, bool allow_ddl, bool allow_dml, bool allow_load,
+-                                       bool allow_attach, bool allow_set)
++                                       bool allow_attach, bool allow_set, bool trusted_local_sql,
++                                       idx_t default_query_limit)
+     : db_instance(db), allow_ddl(allow_ddl), allow_dml(allow_dml), allow_load(allow_load), allow_attach(allow_attach),
+-      allow_set(allow_set) {
++      allow_set(allow_set), trusted_local_sql(trusted_local_sql), default_query_limit(default_query_limit) {
+ }
+ 
+ CallToolResult ExecuteToolHandler::Execute(const Value &arguments) {
+@@ -1535,21 +1597,36 @@
+ 			return CallToolResult::Error("Invalid input: failed to parse arguments");
+ 		}
+ 
+-		// Validate required fields
+-		if (!parser.ValidateRequired({"statement"})) {
+-			return CallToolResult::Error("Invalid input: missing required field 'statement'");
+-		}
+-
++		// `statement` is the original name; accept `sql` as the native local-agent
++		// spelling as well, while rejecting a request with neither.
+ 		string statement = parser.GetString("statement");
++		if (statement.empty()) {
++			statement = parser.GetString("sql");
++		}
+ 
+ 		if (statement.empty()) {
+ 			return CallToolResult::Error("Statement is required");
+ 		}
+ 
+ 		Connection conn(db_instance);
++		auto statements = conn.ExtractStatements(statement);
++		if (statements.empty()) {
++			return CallToolResult::Error("No SQL statement found");
++		}
++		if (statements.size() != 1) {
++			return CallToolResult::Error("Execute tool accepts exactly one SQL statement");
++		}
++
++		// Parse before binding so a multi-statement request is rejected before any
++		// side effect and a default cap can be applied without replaying a reader.
++		bool applied_limit = false;
++		string executable_sql = AddDefaultQueryLimit(statements, default_query_limit, applied_limit);
++		if (executable_sql.empty()) {
++			executable_sql = statement;
++		}
+ 
+ 		// Use DuckDB's prepared statement to get the actual statement type
+-		auto prepared = conn.Prepare(statement);
++		auto prepared = conn.Prepare(executable_sql);
+ 		if (prepared->HasError()) {
+ 			return CallToolResult::Error("Parse error: " + prepared->GetError());
+ 		}
+@@ -1569,28 +1646,14 @@
+ 			return CallToolResult::Error("Execution error: " + result->GetError());
+ 		}
+ 
+-		// Build response based on statement type
++		// Return the actual result rows for every statement. In particular, a
++		// RETURNING row is data, not an affected-row count.
+ 		string json = "{";
+ 		json += "\"success\":true,";
+ 		json += "\"statement_type\":\"" + StatementTypeToString(stmt_type) + "\",";
+-
+-		if (IsDMLStatement(stmt_type)) {
+-			// For DML, try to get affected row count
+-			// DuckDB returns this in the result for INSERT/UPDATE/DELETE
+-			idx_t affected_rows = 0;
+-			if (auto chunk = result->Fetch()) {
+-				if (chunk->size() > 0 && chunk->ColumnCount() > 0) {
+-					auto val = chunk->GetValue(0, 0);
+-					if (!val.IsNull()) {
+-						affected_rows = val.GetValue<int64_t>();
+-					}
+-				}
+-			}
+-			json += "\"affected_rows\":" + std::to_string(affected_rows);
+-		} else {
+-			// For DDL, just report success
+-			json += "\"message\":\"Statement executed successfully\"";
+-		}
++		json += "\"rows\":" + ResultFormatter::Format(*result, "json") + ",";
++		json += "\"applied_limit\":" +
++		         (applied_limit ? std::to_string(default_query_limit) : "null");
+ 
+ 		json += "}";
+ 
+@@ -1605,7 +1668,7 @@
+ 	ToolInputSchema schema;
+ 	schema.type = "object";
+ 	schema.properties["statement"] = Value("string");
+-	schema.required_fields = {"statement"};
++	schema.properties["sql"] = Value("string");
+ 	return schema;
+ }
+ 
+@@ -1669,6 +1732,9 @@
+ }
+ 
+ bool ExecuteToolHandler::IsAllowedStatement(StatementType type) const {
++	if (trusted_local_sql) {
++		return true;
++	}
+ 	// Allowlist: only permit statement types that belong to a known, permitted category.
+ 	// Unrecognized or unclassified types are blocked by default (fail-closed).
+ 	if (IsDMLStatement(type)) {
