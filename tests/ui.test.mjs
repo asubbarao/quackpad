@@ -802,6 +802,60 @@ await test("a canvas-focused event opens and activates a canvas created elsewher
   assert.equal(await page.evaluate(() => window.__mock.canvasFocusCalls.length), focusCallsBefore, "an agent focus event must not be re-attributed to the human");
 });
 
+await test("an agent focus closes old and empty tabs, keeps the pads, and marks the focused tab", async () => {
+  const p = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+  try {
+    await p.clock.install();
+    await p.goto(`http://localhost:${PORT}/`);
+    await p.waitForFunction(() => document.getElementById("status-left").textContent.includes("Connected"));
+    const seed = (id, title, sql, ageMs = 0) => p.evaluate(({ id, title, sql, ageMs }) => {
+      const m = window.__mock;
+      m.canvases[id] = { id, title, sql, revision: 1, content_hash: id, author: "agent", updated_at: new Date(Date.now() - ageMs).toISOString() };
+      m.canvasRevisions[id] = { 1: sql }; m.canvasRuns[id] = []; m.canvasReviews[id] = []; m.canvasProposals[id] = [];
+    }, { id, title, sql, ageMs });
+    const focus = async (id, title) => {
+      await p.evaluate((id) => window.__mock.emit("canvas-focused", { id }), id);
+      await p.waitForFunction((title) => document.querySelector("#canvas-strip .tab.active")?.title.startsWith(title), title);
+    };
+    const titles = () => p.$$eval("#canvas-strip .tab > span:first-child", (spans) => spans.map((s) => s.textContent));
+
+    await seed("old", "Old session pad", "select 'old'", 3 * 24 * 3600e3);
+    await seed("fresh", "Fresh pad", "select 'fresh'");
+    await seed("empty", "Canvas 9", "");
+    await focus("old", "Old session pad");
+    await focus("fresh", "Fresh pad");
+    await focus("empty", "Canvas 9");
+    assert.deepEqual(await titles(), ["Old session pad", "Fresh pad", "Canvas 9"], "tabs brought up just now are current");
+
+    // Half a day later only "Fresh pad" was saved again; then an agent focuses a new pad.
+    await p.clock.fastForward("13:00:00");
+    await p.evaluate(() => { window.__mock.canvases.fresh.updated_at = new Date().toISOString(); window.__mock.emit("canvas-changed", { id: "fresh" }); });
+    await seed("target", "Agent focus target", "select 'target'");
+    await focus("target", "Agent focus target");
+    await p.waitForFunction(() => document.querySelectorAll("#canvas-strip .tab").length === 2);
+    assert.deepEqual(await titles(), ["Fresh pad", "Agent focus target"]);
+    assert.deepEqual(await p.evaluate(() => ["old", "empty"].filter((id) => id in window.__mock.canvases)), ["old", "empty"], "closing a tab never deletes its pad");
+    await p.click("#canvas-catalog-toggle");
+    const listed = await p.$$eval(".canvas-catalog-open", (rows) => rows.map((r) => r.textContent));
+    assert.ok(listed.some((t) => t.startsWith("Old session pad")) && listed.some((t) => t.startsWith("Canvas 9")), "closed pads stay under Open pad");
+    await p.click("#canvas-catalog-toggle");
+
+    const marks = await p.$$eval("#canvas-strip .tab", (tabs) => tabs.map((t) => ({ current: t.getAttribute("aria-current"), bg: getComputedStyle(t).backgroundColor })));
+    assert.deepEqual(marks.map((m) => m.current), ["false", "true"]);
+    assert.notEqual(marks[1].bg, marks[0].bg, "the active tab is filled, not just outlined");
+
+    for (let i = 0; i < 14; i++) await seed(`many${i}`, `Agent pad number ${i} with a long title`, `select ${i}`);
+    for (let i = 0; i < 14; i++) await focus(`many${i}`, `Agent pad number ${i} `);
+    const inView = () => p.$eval("#canvas-strip", (strip) => {
+      const s = strip.getBoundingClientRect(), a = strip.querySelector(".tab.active").getBoundingClientRect();
+      return { overflows: strip.scrollWidth > strip.clientWidth, inside: a.left >= s.left - 1 && a.right <= s.right + 1 };
+    });
+    assert.deepEqual(await inView(), { overflows: true, inside: true }, "the last focused tab, at the end of an overflowing strip, is scrolled into view");
+    await focus("fresh", "Fresh pad");
+    assert.deepEqual(await inView(), { overflows: true, inside: true }, "focusing the first tab scrolls back to it");
+  } finally { await p.close(); }
+});
+
 await test("Review keeps result cells and pasted images with the original SQL", async () => {
   await page.click("#canvas-new");
   const sql="select 42 as answer;";

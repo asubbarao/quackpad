@@ -86,6 +86,8 @@ export interface CanvasManagerOptions {
 
 const INSTRUCTION_RE = /^\s*--#/;
 const POLL_MS = 4000;
+/** A tab whose pad was neither saved nor brought up for this long belongs to an old session. */
+const STALE_TAB_MS = 12 * 60 * 60 * 1000;
 export function askText(title: string, placeholder: string, initial = ""): Promise<string | null> {
   return new Promise((resolve) => {
     const dialog=document.createElement("dialog");
@@ -110,6 +112,8 @@ export class CanvasManager {
   private tabs = new Map<string, Tab>();
   private order: string[] = [];
   private activeId: string | null = null;
+  /** When the person or an agent last brought each open tab up (epoch ms). */
+  private seen = new Map<string, number>();
   private catalog: CanvasSummary[] = [];
   private catalogOpen = false;
   private decorations: monaco.editor.IEditorDecorationsCollection;
@@ -174,8 +178,10 @@ export class CanvasManager {
     await backend.on<{ id: string }>("canvas-focused", (p) => void this.onCanvasFocused(p.id));
     window.setInterval(() => void this.refreshCatalog(), POLL_MS);
     const saved = await backend.padAction({action: "ui_load"}).catch(() => ({tabs: [], active: null}));
+    this.seen = new Map(Object.entries(saved.seen ?? {}));
     for (const id of saved.tabs ?? []) await this.open(id, false);
     if (saved.active) this.activate(saved.active, false);
+    this.closeOldTabs();
     if (saved.tabs?.length) this.o.onStatus("Pads restored. Temporary tables, variables and connection-local settings were lost at restart.");
     window.setInterval(() => {
       void backend.padAction({action: "sync_files"}).then((ids: string[]) => {
@@ -185,7 +191,24 @@ export class CanvasManager {
   }
 
   private rememberTabs(): void {
-    void backend.padAction({action: "ui_save", state: {tabs: this.order, active: this.activeId}}).catch(console.error);
+    const seen = Object.fromEntries(this.order.flatMap((id) => this.seen.has(id) ? [[id, this.seen.get(id)]] : []));
+    void backend.padAction({action: "ui_save", state: {tabs: this.order, active: this.activeId, seen}}).catch(console.error);
+  }
+
+  /**
+   * Closes tabs nobody is working on: empty pads, and pads neither saved nor
+   * brought up within STALE_TAB_MS. The active tab and unsaved edits stay.
+   * Closing only drops the tab; the pad and its history remain under "Open pad".
+   */
+  private closeOldTabs(): void {
+    const now = Date.now();
+    for (const id of [...this.order]) {
+      const tab = this.tabs.get(id)!;
+      if (id === this.activeId || this.isDirty(id) || tab.conflict) continue;
+      const saved = Date.parse(this.catalog.find((c) => c.id === id)?.updated_at ?? "");
+      const stale = now - Math.max(saved, this.seen.get(id) ?? 0) > STALE_TAB_MS;
+      if (tab.savedText.trim() === "" || stale) void this.close(id);
+    }
   }
 
   async copyLink(pinned = false): Promise<void> {
@@ -329,7 +352,9 @@ export class CanvasManager {
   private async onCanvasFocused(id: string): Promise<void> {
     // The bridge already recorded the authenticated requester. Opening the tab
     // must not immediately replace that provenance with a synthetic human focus.
+    this.seen.set(id, Date.now());
     await this.open(id, false);
+    this.closeOldTabs();
   }
 
   // ---------- open / activate ----------
@@ -424,9 +449,13 @@ export class CanvasManager {
     this.o.onActivate(id);
     this.renderConflict();
     this.renderStrip();
+    this.o.strip.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     this.renderReview();
     if (previewLast && tab.lastRunId) void this.previewRun(id, tab.lastRunId);
-    if (recordHumanFocus) void backend.canvasFocus(id);
+    if (recordHumanFocus) {
+      this.seen.set(id, Date.now());
+      void backend.canvasFocus(id);
+    }
     this.rememberTabs();
   }
 
@@ -453,6 +482,7 @@ export class CanvasManager {
     this.order.splice(i, 1);
     tab.model.dispose();
     this.tabs.delete(id);
+    this.seen.delete(id);
     if (this.activeId === id) {
       const next = this.order[Math.min(i, this.order.length - 1)];
       if (next) this.activate(next);
@@ -797,6 +827,7 @@ export class CanvasManager {
         const el = document.createElement("button");
         el.type = "button";
         el.className = "tab" + (id === this.activeId ? " active" : "") + (this.isDirty(id) ? " dirty" : "") + (tab.conflict ? " conflict" : "");
+        el.setAttribute("aria-current", String(id === this.activeId));
         const origin = tab.client ? `${tab.client} · ${tab.clientSessionId ?? "chat unknown"}` : "human or unknown client";
         el.title = `${tab.title} · rev ${tab.revision}\nOrigin: ${origin}`;
         const label = document.createElement("span");

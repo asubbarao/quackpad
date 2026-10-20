@@ -239,7 +239,9 @@ main {
   white-space: nowrap;
   flex: 0 0 auto;
 }
-.tab.active { border-color: var(--accent); color: var(--accent); }
+/* #canvas-bar button would otherwise outrank a bare .tab.active. */
+#canvas-bar .tab.active { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+.tab.active .tab-origin, .tab.active .close, .tab.active .tab-request-check { color: inherit; opacity: .85; }
 .tab.dirty span:first-child::after { content: " •"; }
 .tab.conflict { border-color: var(--error); color: var(--error); }
 .tab .close { color: var(--muted); }
