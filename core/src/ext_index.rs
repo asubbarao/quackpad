@@ -237,6 +237,6 @@ mod tests {
         assert_eq!(idx.extensions, ["good"]);
         assert_eq!(idx.functions[0].name, "good_fn");
         assert_eq!(idx.failures[0].extension, "bad");
-        assert!(idx.duckdb_version.starts_with("v1.5"));
+        assert_eq!(idx.duckdb_version, "v2.0.0");
     }
 }

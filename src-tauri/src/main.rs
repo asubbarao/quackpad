@@ -189,9 +189,29 @@ fn resolve_target(engine: &Engine, wanted: &str) -> Result<Target, String> {
             Some((db, kind)) => passthrough_func(kind)
                 .map(|func| Target::Remote { db: db.clone(), func: func.to_string() })
                 .ok_or_else(|| format!("{name} cannot run statements itself; use local")),
-            None => Err(format!("{name} is not an attached database that can run statements")),
+            // Nothing is attached for the name (pads saved before the ATTACH
+            // went away still say `dev`): a Quack server the session holds a
+            // scoped secret for is what that name meant, so run there directly.
+            None => match quack_secret_scope(engine) {
+                Some(uri) => Ok(Target::Remote { db: uri, func: "quack_query".into() }),
+                None => Err(format!("{name} is not an attached database that can run statements")),
+            },
         },
     }
+}
+
+/// The URI a scoped Quack secret in this session covers, if there is one.
+fn quack_secret_scope(engine: &Engine) -> Option<String> {
+    engine.connection().execute_batch("LOAD quack").ok()?;
+    let rows = quackpad_core::source::string_rows(
+        engine.connection(),
+        &Target::Local,
+        "SELECT unnest(scope) FROM duckdb_secrets() WHERE type = 'quack' ORDER BY 1",
+    )
+    .ok()?;
+    rows.into_iter()
+        .filter_map(|r| r.first().cloned().flatten())
+        .find(|s| s.starts_with("quack:"))
 }
 
 /// Adds a note that belongs to no statement, unless the run already failed.

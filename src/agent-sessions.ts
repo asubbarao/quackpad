@@ -37,6 +37,7 @@ function querySql(message: Message): string | null {
 
 export class AgentSessions {
   private panel = byId("agent-sessions-panel");
+  private resize = byId("agent-sessions-resize");
   private toggle = byId("agent-sessions-toggle");
   private status = byId("agent-sessions-status");
   private tabs = byId("agent-session-tabs");
@@ -56,8 +57,38 @@ export class AgentSessions {
   private filter: "all" | "tools" | "queries" = "queries";
   private busy = false;
   private nextOffset = 0;
+  private preferredWidth = 420;
 
   constructor(private readonly populateQuery: (title: string, sql: string) => Promise<void>) {
+    const savedWidth = Number(localStorage.getItem("quackpad.agent-panel-width"));
+    this.setWidth(Number.isFinite(savedWidth) && savedWidth >= 260 ? savedWidth : 420);
+    this.resize.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      this.resize.setPointerCapture(event.pointerId);
+      const startX = event.clientX;
+      const startWidth = this.panel.getBoundingClientRect().width;
+      document.body.classList.add("resizing-agent-panel");
+      const move = (next: PointerEvent) => this.setWidth(startWidth + startX - next.clientX);
+      const done = () => {
+        this.resize.removeEventListener("pointermove", move);
+        this.resize.removeEventListener("pointerup", done);
+        this.resize.removeEventListener("pointercancel", done);
+        document.body.classList.remove("resizing-agent-panel");
+        localStorage.setItem("quackpad.agent-panel-width", String(Math.round(this.panel.getBoundingClientRect().width)));
+      };
+      this.resize.addEventListener("pointermove", move);
+      this.resize.addEventListener("pointerup", done);
+      this.resize.addEventListener("pointercancel", done);
+    });
+    this.resize.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      this.setWidth(this.panel.getBoundingClientRect().width + (event.key === "ArrowLeft" ? 32 : -32));
+      localStorage.setItem("quackpad.agent-panel-width", String(Math.round(this.panel.getBoundingClientRect().width)));
+    });
+    window.addEventListener("resize", () => this.setWidth(this.preferredWidth));
+    new ResizeObserver(() => { if (!this.panel.hidden) this.setWidth(this.preferredWidth); }).observe(document.querySelector("main")!);
     this.toggle.addEventListener("click", () => void this.show(this.panel.hidden));
     byId("agent-sessions-close").addEventListener("click", () => void this.show(false));
     this.earlier.addEventListener("click", () => void this.loadEarlier());
@@ -72,8 +103,21 @@ export class AgentSessions {
     window.setInterval(() => { if (!this.panel.hidden) void this.refresh(); }, 10000);
   }
 
+  private setWidth(width: number) {
+    this.preferredWidth = width;
+    const occupied = [...this.panel.parentElement!.children]
+      .filter((element) => element !== this.panel && element.tagName !== "MAIN")
+      .reduce((total, element) => total + element.getBoundingClientRect().width, 0);
+    const maximum = Math.max(260, window.innerWidth - occupied - 640);
+    const bounded = Math.min(maximum, Math.max(260, width));
+    this.panel.style.setProperty("--agent-panel-width", `${bounded}px`);
+    this.resize.setAttribute("aria-valuemax", String(maximum));
+    this.resize.setAttribute("aria-valuenow", String(Math.round(bounded)));
+  }
+
   async show(visible: boolean) {
     this.panel.hidden = !visible;
+    if (visible) this.setWidth(this.preferredWidth);
     this.toggle.setAttribute("aria-pressed", String(visible));
     if (visible) await this.refresh();
   }

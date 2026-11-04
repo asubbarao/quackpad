@@ -8,7 +8,7 @@ use crate::AppState;
 fn reader(state: &AppState) -> Result<Connection, String> {
     // An independent, short-lived read connection keeps a large transcript scan
     // off the editor workspace and its per-pad execution permits. It owns no data.
-    const BUNDLED_SHA256: &str = "c622b75edb3b88b4f41d754e1af4fc722f088f036115bf1f934f2117a042466f";
+    const BUNDLED_SHA256: &str = "a8ef2d7d951ebe382d84368f2b457f329d31ae08874285c857716c41f8a8bbd2";
     let configured = state.settings().agent_data_path;
     let bundled = state.agent_data_bundled_path.as_ref().filter(|path| path.is_file());
     let name = configured.as_deref().or_else(|| bundled.and_then(|path| path.to_str()))

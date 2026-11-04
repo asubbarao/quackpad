@@ -346,6 +346,7 @@ impl Store {
         let mut conn = Connection::open_with_flags(path, config)?;
         pads::backup_before_migration(&conn, path)?;
         migrate(&mut conn)?;
+        trim_oversized_results(&mut conn)?;
         recover_interrupted_runs(&mut conn, false)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -366,6 +367,7 @@ impl Store {
         let mut conn = Connection::open_with_flags(path, config)?;
         pads::backup_before_migration(&conn, path)?;
         migrate(&mut conn)?;
+        trim_oversized_results(&mut conn)?;
         recover_interrupted_runs(&mut conn, true)?;
         let (journal, initialization_error) = match HistoryJournal::attach(&conn, &history_config) {
             Ok(journal) => (Some(journal), None),
@@ -1058,7 +1060,10 @@ impl Store {
                 to,
             });
         }
-        let result_json = result.map(|value| value.to_string());
+        let result_json = result.map(|mut value| {
+            trim_result(&mut value);
+            value.to_string()
+        });
         tx.execute(
             "UPDATE run_requests SET state = ?, result_json = ?, error = ?, finished_at = current_timestamp
              WHERE id = ? AND state = ?",
@@ -1315,6 +1320,47 @@ fn record_history_error(conn: &Connection, event_id: &str, error: &str) -> Store
          WHERE event_id = ? AND delivered_at IS NULL",
         params![error, event_id],
     )?;
+    Ok(())
+}
+
+/// The most result JSON one run keeps. A result beyond this is trimmed to its
+/// columns and count, at write time and again for anything older at open, so
+/// no stored result can ever be pushed whole into the window and freeze it.
+pub const RESULT_JSON_CAP: usize = 8 * 1024 * 1024;
+
+/// Drops the rows of a run result that is over the cap, keeping what the run
+/// history shows: columns, elapsed time, and a note with the row count lost.
+pub fn trim_result(result: &mut serde_json::Value) -> bool {
+    if result.to_string().len() <= RESULT_JSON_CAP {
+        return false;
+    }
+    let Some(set) = result.get_mut("result").and_then(serde_json::Value::as_object_mut) else {
+        return false;
+    };
+    let rows = set.get("rows").and_then(serde_json::Value::as_array).map_or(0, Vec::len);
+    set.insert("rows".into(), serde_json::json!([]));
+    set.insert("row_count".into(), serde_json::json!(0));
+    set.insert("truncated".into(), serde_json::json!(true));
+    set.insert("note".into(), serde_json::json!(format!("{rows} rows not stored: the result was over {} MB", RESULT_JSON_CAP / 1024 / 1024)));
+    true
+}
+
+fn trim_oversized_results(conn: &mut Connection) -> StoreResult<()> {
+    let tx = conn.transaction()?;
+    let oversized = {
+        let mut stmt = tx.prepare("SELECT id, result_json FROM run_requests WHERE len(result_json) > ?")?;
+        let rows = stmt.query_map([RESULT_JSON_CAP as i64], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        rows.collect::<duckdb::Result<Vec<_>>>()?
+    };
+    for (id, json) in oversized {
+        let mut value: serde_json::Value = match serde_json::from_str(&json) {
+            Ok(value) => value,
+            Err(_) => serde_json::json!({"result": {"rows": []}}),
+        };
+        trim_result(&mut value);
+        tx.execute("UPDATE run_requests SET result_json = ? WHERE id = ?", params![value.to_string(), id])?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -1956,6 +2002,48 @@ mod tests {
         assert_eq!(result["error"]["statement_index"], 1);
         assert!(result["error"]["start"].as_u64().unwrap() > 0);
         assert!(stored.error.unwrap().contains("missing_column"));
+    }
+
+    #[test]
+    fn oversized_results_are_trimmed_at_write_and_at_open() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("pad.duckdb");
+        let huge = serde_json::json!({
+            "elapsed_ms": 1.0, "error": null, "executed": 1, "interrupted": false,
+            "result": {"columns": [{"name": "v", "type": "VARCHAR", "numeric": false}],
+                       "rows": vec![vec!["x".repeat(64)]; 200_000], "row_count": 200_000, "truncated": false}
+        });
+        assert!(huge.to_string().len() > RESULT_JSON_CAP);
+        let (written_id, raw_id) = {
+            let store = Store::open(&path).unwrap();
+            let initial = canvas(&store);
+            let make = || NewRunRequest {
+                canvas_id: initial.id.clone(),
+                revision: initial.revision,
+                content_hash: initial.content_hash.clone(),
+                target: "local".into(),
+                selection: None,
+                requested_by: "human".into(),
+            };
+            let written = store.create_run_request(make()).unwrap();
+            store.claim_run(&written.id).unwrap();
+            store.complete_run(&written.id, huge.clone()).unwrap();
+            // A result stored before the cap existed: written raw, behind the API.
+            let raw = store.create_run_request(make()).unwrap();
+            store.conn.lock().unwrap()
+                .execute("UPDATE run_requests SET state = 'succeeded', result_json = ? WHERE id = ?", params![huge.to_string(), raw.id])
+                .unwrap();
+            (written.id, raw.id)
+        };
+        let store = Store::open(&path).unwrap();
+        for id in [written_id, raw_id] {
+            let result = store.get_run(&id).unwrap().unwrap().result.unwrap();
+            assert_eq!(result["result"]["rows"].as_array().unwrap().len(), 0);
+            assert_eq!(result["result"]["truncated"], true);
+            assert_eq!(result["result"]["columns"][0]["name"], "v");
+            assert!(result["result"]["note"].as_str().unwrap().starts_with("200000 rows not stored"));
+            assert!(result.to_string().len() < 4096);
+        }
     }
 
     #[test]

@@ -16,7 +16,7 @@ serde_json = "1"
 # The agent interface is served by the quackapi DuckDB extension, loaded into a
 # second, app-owned DuckDB instance (src/agent.rs). No features here: core pins
 # the version and owns the bundled build, so cargo links one libduckdb.
-duckdb = "=1.10505.0"
+duckdb = "=1.20000.0"
 sha2 = "0.10"
 
 [dev-dependencies]

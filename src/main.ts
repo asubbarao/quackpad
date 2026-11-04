@@ -80,7 +80,9 @@ window.addEventListener("keydown", (event) => {
   if (!smaller && !larger && !reset) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  setFontSize(reset ? 13 : fontSize + (smaller ? -1 : 1));
+  // Over the results, the keys size the results; anywhere else, the editor.
+  if ($("results").contains(document.activeElement)) grid.zoom(reset ? 0 : smaller ? -1 : 1);
+  else setFontSize(reset ? 13 : fontSize + (smaller ? -1 : 1));
 }, true);
 const grid = new ResultGrid($("results"));
 

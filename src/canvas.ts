@@ -342,6 +342,13 @@ export class CanvasManager {
     }
     try {
       await this.loadActivity(tab);
+      const latestRun = [...tab.runs].reverse().find((run) => !["pending", "running"].includes(run.state));
+      if (latestRun && latestRun.id !== tab.lastRunId) {
+        tab.lastRunId = latestRun.id;
+        if (id === this.activeId && !this.isDirty(id) && latestRun.revision === tab.revision) {
+          await this.previewRun(id, latestRun.id);
+        }
+      }
       this.renderStrip();
       if (id === this.activeId) this.renderReview();
     } catch {

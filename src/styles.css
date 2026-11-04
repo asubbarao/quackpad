@@ -497,7 +497,8 @@ main {
 .tree-empty { padding: 8px 12px; color: var(--muted); }
 
 /* grid */
-.grid-root { font-family: var(--mono); font-size: 12px; }
+/* --grid-font and --grid-row are set by ResultGrid; Cmd +/- over the results changes them. */
+.grid-root { font-family: var(--mono); font-size: var(--grid-font, 12px); }
 .grid-message {
   padding: 12px 14px;
   white-space: pre-wrap;
@@ -528,8 +529,8 @@ main {
 .grid-body { position: absolute; inset: 0; }
 .grid-cell {
   position: absolute;
-  height: 24px;
-  line-height: 24px;
+  height: var(--grid-row, 24px);
+  line-height: var(--grid-row, 24px);
   padding: 0 8px;
   overflow: hidden;
   white-space: pre;
@@ -542,6 +543,22 @@ main {
 .grid-cell.num { text-align: right; font-variant-numeric: tabular-nums; }
 .grid-cell.null { color: var(--muted); font-style: italic; }
 .grid-cell.nested { color: var(--focus); cursor: zoom-in; }
+.grid-cell.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  text-overflow: clip;
+  line-height: calc(var(--grid-font, 12px) * 1.5);
+  padding-top: calc(var(--grid-font, 12px) * 0.25);
+}
+/* overflow: clip keeps the cell from being a scroll container, so the value pins to the grid. */
+.grid-cell:has(> .grid-pinned) { overflow: clip; }
+.grid-pinned { display: block; position: sticky; top: var(--grid-header, 28px); }
+.grid-cell.collapsed { color: var(--muted); cursor: pointer; }
+.grid-col-toggle { padding: 0 2px; border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }
+.grid-col-toggle:hover { color: var(--focus); }
 .grid-cell.selected { background: var(--select); }
 .grid-cell.focused { outline: 1px solid var(--focus); outline-offset: -1px; }
 .grid-head {
@@ -574,15 +591,43 @@ main {
   z-index: 1;
 }
 .grid-corner { position: sticky; top: 0; height: 28px; z-index: 3; }
+.grid-content-toggle {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  z-index: 4;
+  width: 80px;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 2px 5px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--text);
+  font: 10px var(--sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
 .grid-inline-detail {
   position: absolute;
-  height: 320px;
   z-index: 1;
   display: flex;
-  flex-direction: column;
+  gap: 6px;
   background: var(--bg);
   border: 1px solid var(--border);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px;
+  box-sizing: border-box;
+}
+.grid-viewer-card {
+  display: flex;
+  flex: 1 0 180px;
+  flex-direction: column;
+  min-width: 180px;
+  min-height: 0;
   overflow: hidden;
+  border: 1px solid var(--border);
 }
 .grid-viewer-head {
   padding: 6px 10px;
@@ -592,16 +637,21 @@ main {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
 }
+.grid-viewer-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .grid-viewer-copy { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; cursor: pointer; }
 .grid-viewer-body {
   margin: 0;
   padding: 10px;
   overflow: auto;
   flex: 1;
+  min-height: 0;
   user-select: text;
-  white-space: pre-wrap;
-  word-break: break-word;
+  font: inherit;
+  line-height: 1.5;
+  white-space: pre;
 }
 
 body.running #editor { cursor: progress; }
@@ -616,8 +666,11 @@ body.running #editor { cursor: progress; }
 #feedback-form { padding-bottom: 14px; border-bottom: 1px solid var(--border); }
 #review-toggle[aria-pressed="true"] { font-weight: bold; text-decoration: underline; }
 
-#agent-sessions-panel { width: min(620px, 50vw); min-width: 360px; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--panel); }
+#agent-sessions-panel { width: var(--agent-panel-width, 420px); min-width: min(260px, 45vw); flex: none; position: relative; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--panel); }
 #agent-sessions-panel[hidden] { display: none; }
+#agent-sessions-resize { position: absolute; top: 0; bottom: 0; left: -5px; width: 10px; z-index: 5; cursor: col-resize; touch-action: none; }
+#agent-sessions-resize:hover, #agent-sessions-resize:focus-visible { background: var(--accent); opacity: .55; outline: none; }
+body.resizing-agent-panel, body.resizing-agent-panel * { cursor: col-resize !important; user-select: none !important; }
 #agent-sessions-panel header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 #agent-sessions-panel header button { border: 0; background: none; color: var(--text); cursor: pointer; font-size: 18px; }
 #agent-sessions-status { margin: 0; padding: 8px 12px; color: var(--muted); font-size: 12px; white-space: pre-wrap; }

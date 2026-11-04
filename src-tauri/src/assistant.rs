@@ -170,7 +170,7 @@ fn grounding_for(state: &AppState, request: &RepairSqlRequest) -> AssistantGroun
         "SELECT library_version FROM pragma_version()", [], |row| row.get(0),
     ).unwrap_or_default();
 
-    let index_path = state.path("extension-index-v1.5.5.json");
+    let index_path = state.path(&format!("extension-index-{}.json", quackpad_core::ext_index::duckdb_version()));
     let index = std::fs::read_to_string(index_path).ok()
         .and_then(|raw| serde_json::from_str::<quackpad_core::ext_index::ExtIndex>(&raw).ok());
     if index.is_none() {

@@ -69,10 +69,10 @@ const ROW: char = '\u{1e}';
 
 const FUNCTIONS_SQL: &str = "
     SELECT function_name, function_type,
-           array_to_string(list_transform(coalesce(parameters, []), x -> chr(31) || coalesce(x, '')), ''),
-           array_to_string(list_transform(coalesce(parameter_types, []), x -> chr(31) || coalesce(x, '')), ''),
+           array_to_string(list_transform(coalesce(parameters, []), lambda x: chr(31) || coalesce(x, '')), ''),
+           array_to_string(list_transform(coalesce(parameter_types, []), lambda x: chr(31) || coalesce(x, '')), ''),
            return_type, varargs, description,
-           array_to_string(list_transform(coalesce(examples, []), x -> chr(31) || coalesce(x, '')), ''),
+           array_to_string(list_transform(coalesce(examples, []), lambda x: chr(31) || coalesce(x, '')), ''),
            database_name, schema_name
     FROM duckdb_functions()
     WHERE regexp_full_match(function_name, '[A-Za-z_][A-Za-z0-9_]*')

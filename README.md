@@ -94,7 +94,7 @@ editable pad without executing SQL. **All tools** includes the other transcript
 calls; **Conversation** shows the complete loaded page. Older
 sessions remain selectable in the directory. The panel reports a missing
 reader rather than silently showing an empty Codex list. The macOS bundle
-includes a hash-checked `agent_data` build for DuckDB 1.5.5. A development
+includes a hash-checked `agent_data` build verified on DuckDB 2.0.0. A development
 build can override it with `settings.json` → `agent_data_path`.
 
 Agents can run `scripts/quackpad show 'SELECT 1'` to create and focus a pad in
@@ -178,8 +178,10 @@ batch of rows, which can take several seconds.
 Quack-attached database, else local; the default), `"local"`, or a database
 name. Switching with Cmd+Shift+T saves the choice there.
 
-Quackpad bundles **DuckDB 1.5.5** (with JSON and Parquet built in), so the
-server should be on 1.5.x as well.
+Quackpad packages **stable DuckDB 2.0.0**, with JSON and Parquet built in, as
+`Contents/Frameworks/libduckdb.dylib`. The server must use the same release.
+The Rust bindings are pinned to `1.20000.0`; their `bundled` feature is disabled
+because that crate's bundled source identifies itself as a development build.
 
 ## Driving it from an agent
 
@@ -235,7 +237,7 @@ UUID or revision hash.
 
 ### Required Quackapi artifact
 
-The native control server requires a DuckDB 1.5.5-compatible Quackapi artifact
+The native control server requires a DuckDB 2.0.0-compatible Quackapi artifact
 whose enqueue, ack, nack and renew scalar functions are declared `VOLATILE`.
 An explicit `quackapi_path` in settings opts the app-owned workspace into
 loading that local build, including an unsigned development build. Without a
@@ -292,10 +294,13 @@ Then, in this folder:
 
 ```bash
 npm install
-npm run tauri build
+cp "$(brew --prefix duckdb)/lib/libduckdb.dylib" src-tauri/resources/libduckdb.dylib
+install_name_tool -id @rpath/libduckdb.dylib src-tauri/resources/libduckdb.dylib
+codesign --force --sign - src-tauri/resources/libduckdb.dylib
+DUCKDB_LIB_DIR="$PWD/src-tauri/resources" npm run tauri build
 ```
 
-The first build compiles DuckDB from source and takes several minutes. The app
+Verify the source library reports exactly `v2.0.0` before packaging it. The app
 ends up in `src-tauri/target/release/bundle/macos/Quackpad.app` (drag it to
 /Applications). A `.dmg` is produced next to it under `bundle/dmg/`.
 

@@ -26,6 +26,10 @@ await new Promise((resolve, reject) => {
 
 const browser = await playwright.chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+// The tests before the full-view ones exercise the compact grid and its value tray.
+await page.addInitScript(() => {
+  if (localStorage.getItem("quackpad.gridView") === null) localStorage.setItem("quackpad.gridView", "compact");
+});
 const errors = [];
 page.on("pageerror", (e) => errors.push(e));
 let failures = 0;
@@ -212,6 +216,8 @@ await test("nested result cells open readable JSON and copy the full value", asy
   assert.equal(await page.locator(".grid-inline-detail").count(), 1);
   const cellBox = await cell.boundingBox();
   const detailBox = await page.locator(".grid-inline-detail").boundingBox();
+  const gridBox = await page.locator(".grid-scroller").boundingBox();
+  assert.ok(detailBox.height <= gridBox.height / 2, "expanded values must leave room for result rows");
   assert.equal(Math.round(detailBox.y), Math.round(cellBox.y + cellBox.height));
   const shown = await page.locator(".grid-viewer-body").textContent();
   assert.equal(JSON.parse(shown)[0].sections[0].id, "about");
@@ -928,6 +934,28 @@ await test("Agents opens four discovered chats and shows tool calls without runn
   });
   await page.click("#agent-sessions-toggle");
   await page.waitForSelector(".agent-session-choice");
+  const leftBefore = await page.locator("main").evaluate((el) => el.getBoundingClientRect().width);
+  const panelBefore = await page.locator("#agent-sessions-panel").evaluate((el) => el.getBoundingClientRect().width);
+  assert.ok(leftBefore >= 630, `pad should keep reading room beside the schema sidebar, got ${leftBefore}px`);
+  assert.ok(panelBefore <= 420, `agent pane should start compact, got ${panelBefore}px`);
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await page.waitForFunction(() => document.querySelector("#agent-sessions-panel")?.getBoundingClientRect().width >= 400);
+  const widePanel = await page.locator("#agent-sessions-panel").evaluate((el) => el.getBoundingClientRect().width);
+  const handle = page.locator("#agent-sessions-resize");
+  await handle.focus();
+  await page.keyboard.press("ArrowLeft");
+  const panelAfterKey = await page.locator("#agent-sessions-panel").evaluate((el) => el.getBoundingClientRect().width);
+  assert.ok(panelAfterKey >= widePanel + 30);
+  const grip = await handle.boundingBox();
+  assert.ok(grip);
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(grip.x - 70, grip.y + 100);
+  await page.mouse.up();
+  const panelAfterDrag = await page.locator("#agent-sessions-panel").evaluate((el) => el.getBoundingClientRect().width);
+  assert.ok(panelAfterDrag >= panelAfterKey + 60);
+  assert.equal(await page.evaluate(() => Number(localStorage.getItem("quackpad.agent-panel-width"))), Math.round(panelAfterDrag));
+  await page.setViewportSize({ width: 1200, height: 800 });
   assert.equal(await page.locator(".agent-session-choice").count(),4);
   for (let i=0;i<4;i++) await page.locator(".agent-session-choice").nth(i).click();
   assert.equal(await page.locator("#agent-session-tabs [role=tab]").count(),4);
@@ -953,6 +981,233 @@ await test("extension browser groups indexed functions with signatures and loade
   assert.match(await page.textContent("#extension-browser-detail"),/h3_latlng_to_cell\(lat DOUBLE, lng DOUBLE, resolution INTEGER\)/);
   assert.match(await page.textContent("#extension-browser-detail"),/ext_catalog_clean is unavailable/);
   await page.click("#extension-browser-close");
+});
+
+await test("a short cell viewer stays compact and inside the visible grid", async () => {
+  await page.click("#canvas-new");
+  const sql = "select '" + "wide column ".repeat(25) + "'";
+  await setText(sql);
+  await page.waitForFunction((sql) => Object.values(window.__mock.canvases).some((c) => c.sql === sql), sql);
+  const id = await page.evaluate((sql) => Object.values(window.__mock.canvases).find((c) => c.sql === sql).id, sql);
+  await canvasRunKey(id);
+  await page.locator('.grid-body .grid-cell[data-r="0"][data-c="1"]').dblclick();
+  await page.waitForSelector(".grid-inline-detail");
+  const detail = await page.locator(".grid-inline-detail").boundingBox();
+  const grid = await page.locator(".grid-scroller").boundingBox();
+  assert.ok(detail.height < 100, "one-line values must not reserve a large blank panel");
+  assert.ok(detail.x >= grid.x && detail.x + detail.width <= grid.x + grid.width,
+    "a right-hand cell's viewer must remain visible");
+  assert.equal(await page.locator(".grid-viewer-body").textContent(), "NULL");
+  assert.ok(await page.locator(".grid-viewer-body").evaluate((body) => {
+    const style = getComputedStyle(body);
+    return body.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) >= parseFloat(style.lineHeight);
+  }), "the compact viewer must still show a complete text line");
+  await page.keyboard.press("Escape");
+  await page.locator('.grid-body .grid-cell[data-r="0"][data-c="0"]').dblclick();
+  assert.equal(await page.locator(".grid-viewer-body").textContent(), sql);
+  assert.ok(await page.locator(".grid-viewer-body").evaluate((body) => {
+    body.scrollLeft = 100;
+    return body.scrollWidth > body.clientWidth && body.scrollLeft > 0;
+  }), "the full long value must be horizontally scrollable");
+  await page.keyboard.press("Escape");
+});
+
+await test("agent API completion refreshes the visible result and error without rerunning SQL", async () => {
+  await page.click("#canvas-new");
+  const sql = "select 'external API result' as value";
+  await setText(sql);
+  await page.waitForFunction((sql) => Object.values(window.__mock.canvases).some((c) => c.sql === sql), sql);
+  const { id, before } = await page.evaluate((sql) => {
+    const c = Object.values(window.__mock.canvases).find((c) => c.sql === sql);
+    window.__mock.canvasRuns[c.id].push({
+      id: "external-api-success", canvas_id: c.id, revision: c.revision,
+      diff_hash: c.content_hash, sql, target: "local", state: "succeeded", requested_by: "agent",
+      start: null, end: null, error: null, elapsed_ms: 1, created_at: new Date().toISOString(),
+      result: { columns: [{ name: "value", type: "VARCHAR", numeric: false }],
+        rows: [["external API result"]], row_count: 1, truncated: false },
+    });
+    window.__mock.emit("canvas-changed", { id: c.id });
+    return { id: c.id, before: window.__mock.runs.length };
+  }, sql);
+  await page.waitForFunction(() => document.querySelector('.grid-body .grid-cell[data-r="0"][data-c="0"]')?.textContent === "external API result");
+  await page.evaluate((id) => {
+    const previous = window.__mock.canvasRuns[id].at(-1);
+    window.__mock.canvasRuns[id].push({ ...previous, id: "external-api-error", state: "failed", result: null,
+      error: { message: "Catalog Error: external API failure", statement_index: 0, start: 0, end: previous.sql.length } });
+    window.__mock.emit("canvas-changed", { id });
+  }, id);
+  await page.waitForFunction(() => document.querySelector(".grid-message")?.textContent.includes("external API failure"));
+  assert.equal(await page.evaluate(() => window.__mock.runs.length), before);
+});
+
+await test("result grid preserves the right edge and compares full values", async () => {
+  await page.click("#canvas-new");
+  const sql = "select grid_detail_regression";
+  await setText(sql);
+  await page.waitForFunction((sql) => Object.values(window.__mock.canvases).some((c) => c.sql === sql), sql);
+  const id = await page.evaluate((sql) => Object.values(window.__mock.canvases).find((c) => c.sql === sql).id, sql);
+  await canvasRunKey(id);
+  await page.evaluate((id) => {
+    const run = window.__mock.canvasRuns[id].at(-1);
+    const columns = Array.from({ length: 12 }, (_, c) => ({ name: `value_${c}`, type: "VARCHAR", numeric: false }));
+    const value = "full cell value ".repeat(100);
+    run.result = { columns, rows: [columns.map(() => value), columns.map(() => value + "2")], row_count: 2, truncated: false };
+    window.__mock.emit("canvas-changed", { id });
+  }, id);
+  const grid = page.locator(".grid-scroller");
+  await page.waitForFunction(() => document.querySelector('.grid-body .grid-cell[data-r="0"][data-c="0"]')?.textContent.includes("full cell value"));
+  await grid.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await page.waitForTimeout(50);
+  await page.waitForFunction(() => document.querySelector('.grid-body .grid-cell[data-r="0"][data-c="11"]')?.textContent.includes("full cell value"));
+  const atRight = await grid.evaluate((el) => el.scrollLeft);
+  assert.ok(atRight > 0);
+
+  await page.locator('.grid-head[data-c="11"]').click();
+  assert.equal(await grid.evaluate((el) => el.scrollLeft), atRight, "sorting should retain the horizontal position");
+  const rightCell = page.locator('.grid-body .grid-cell[data-r="0"][data-c="11"]');
+  await rightCell.click();
+  await page.keyboard.press("Enter");
+  assert.equal(await grid.evaluate((el) => el.scrollLeft), atRight, "opening a value should retain the horizontal position");
+  assert.equal(await page.locator(".grid-viewer-body").textContent(), "full cell value ".repeat(100));
+  const firstViewer = page.locator(".grid-viewer-body").first();
+  await firstViewer.evaluate((body) => { body.scrollLeft = 80; });
+  const viewerScroll = await firstViewer.evaluate((body) => body.scrollLeft);
+  await page.locator('.grid-body .grid-cell[data-r="0"][data-c="10"]').click();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator(".grid-viewer-card").count(), 2, "two full values should stay open together");
+  assert.equal(await page.locator(".grid-inline-detail").count(), 1, "values from one row should share a compact tray");
+  assert.equal(await page.locator(".grid-viewer-body").first().evaluate((body) => body.scrollLeft), viewerScroll, "other grid interactions should preserve viewer scroll");
+  assert.ok(await page.locator(".grid-viewer-body").first().evaluate((body) => body.scrollWidth > body.clientWidth));
+
+  await page.locator(".grid-content-toggle").click();
+  assert.equal(await page.locator(".grid-content-toggle").getAttribute("aria-pressed"), "true");
+  await grid.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await page.waitForTimeout(50);
+  await page.locator('.grid-head[data-c="11"] .grid-col-toggle').click();
+  await grid.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await page.waitForTimeout(50);
+  const fullCellText = await page.locator('.grid-body .grid-cell[data-r="0"][data-c="11"]').textContent();
+  assert.equal(fullCellText, "full cell value ".repeat(100), "full mode should expose the entire cell value");
+  const fullCell = page.locator('.grid-body .grid-cell[data-r="0"][data-c="11"]');
+  assert.ok(await fullCell.evaluate((cell) => {
+    cell.scrollTop = cell.scrollHeight;
+    const reachedEnd = Math.abs(cell.scrollTop + cell.clientHeight - cell.scrollHeight) <= 1;
+    cell.scrollTop = 0;
+    return reachedEnd && cell.scrollWidth <= cell.clientWidth;
+  }), "a full value should wrap in its cell and scroll to its last line");
+  await grid.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await page.waitForTimeout(50);
+
+  await page.evaluate((id) => {
+    const previous = window.__mock.canvasRuns[id].at(-1);
+    const columns = previous.result.columns;
+    const value = "refreshed full value ".repeat(100);
+    window.__mock.canvasRuns[id].push({ ...previous, id: "grid-refresh", result: {
+      columns, rows: [columns.map(() => value), columns.map(() => value + "2")], row_count: 2, truncated: false,
+    } });
+    window.__mock.emit("canvas-changed", { id });
+  }, id);
+  await page.waitForFunction(() => document.querySelector('.grid-body .grid-cell[data-r="0"][data-c="11"]')?.textContent.includes("refreshed full value"));
+  const refreshedLeft = await grid.evaluate((el) => el.scrollLeft);
+  assert.ok(refreshedLeft > 0, "same-schema refresh should retain the horizontal position");
+});
+
+await test("the full view shows long text and arrays whole, with nothing to click", async () => {
+  await page.click("#canvas-new");
+  const sql = "select full_view_reading";
+  await setText(sql);
+  await page.waitForFunction((sql) => Object.values(window.__mock.canvases).some((c) => c.sql === sql), sql);
+  const id = await page.evaluate((sql) => Object.values(window.__mock.canvases).find((c) => c.sql === sql).id, sql);
+  await canvasRunKey(id);
+  const paragraph = "The agent read the file, ran the query and found why the result was empty. ".repeat(8);
+  await page.evaluate(({ id, paragraph }) => {
+    const run = window.__mock.canvasRuns[id].at(-1);
+    const columns = [
+      { name: "session_id", type: "VARCHAR", numeric: false },
+      { name: "turns", type: "BIGINT", numeric: true },
+      { name: "messages", type: "VARCHAR[]", numeric: false },
+      { name: "tool_calls", type: "VARCHAR[]", numeric: false },
+    ];
+    const rows = [0, 1, 2].map((r) => [
+      `session-${r}`, String(r),
+      JSON.stringify([`you: question ${r}`, `agent: ${paragraph}`, `agent: done ${r}`]),
+      JSON.stringify(Array.from({ length: 12 }, (_, i) => `Bash: step ${i} of row ${r}`)),
+    ]);
+    rows.push(["session-3", "3", null, JSON.stringify(["x"])]);
+    rows.push(["session-4", "4", JSON.stringify(["hi"]), JSON.stringify(Array.from({ length: 60 }, (_, i) => `Bash: long step ${i}`))]);
+    run.result = { columns, rows, row_count: rows.length, truncated: false };
+    window.__mock.emit("canvas-changed", { id });
+  }, { id, paragraph });
+  await page.waitForFunction(() => document.querySelector('.grid-body .grid-cell[data-r="0"][data-c="0"]')?.textContent === "session-0");
+  if (await page.locator(".grid-content-toggle").getAttribute("aria-pressed") !== "true") await page.locator(".grid-content-toggle").click();
+  await page.waitForFunction(() => document.querySelector('.grid-body .grid-cell[data-r="0"][data-c="2"]')?.classList.contains("wrap"));
+
+  const collapsedTools = page.locator('.grid-body .grid-cell[data-r="0"][data-c="3"]');
+  assert.match(await collapsedTools.textContent(), /^▸ 12 items/, "later long-text columns should start collapsed to a summary");
+  const shortRow = page.locator('.grid-body .grid-cell[data-r="4"][data-c="2"]');
+  assert.equal(Math.round((await shortRow.boundingBox()).height), 24, "a collapsed column should not make its row taller");
+  await collapsedTools.click();
+  assert.match(await collapsedTools.textContent(), /^Bash: step 0/, "clicking a collapsed cell should expand its column");
+  assert.ok((await shortRow.boundingBox()).height > 24, "an expanded column should count toward row height");
+  await page.locator('.grid-head[data-c="3"] .grid-col-toggle').click();
+  assert.match(await collapsedTools.textContent(), /^▸ 12 items/, "the header arrow should collapse the column again");
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem("quackpad.gridCollapsedColumns")).tool_calls), true, "the choice should persist by column name");
+  await page.locator('.grid-head[data-c="3"] .grid-col-toggle').click();
+
+  const message = page.locator('.grid-body .grid-cell[data-r="0"][data-c="2"]');
+  assert.ok((await page.locator('.grid-head[data-c="0"]').boundingBox()).width <= 280, "short columns should give way to the open text column");
+  const shown = await message.textContent();
+  assert.ok(shown.startsWith("you: question 0\n\nagent: The agent read"), "array items should read as plain text, not quoted JSON");
+  assert.ok(shown.includes(paragraph) && shown.endsWith("agent: done 0"), "every item should be shown whole");
+  const clipped = await page.$$eval(".grid-body .grid-cell.wrap", (cells) =>
+    cells.filter((cell) => (cell.scrollHeight > cell.clientHeight && getComputedStyle(cell).overflowY !== "auto") || cell.scrollWidth > cell.clientWidth).length);
+  assert.equal(clipped, 0, "a visible cell may hold more text only if it can scroll to it");
+
+  const box = async (r) => page.locator(`.grid-body .grid-cell[data-r="${r}"][data-c="2"]`).boundingBox();
+  const [first, second] = [await box(0), await box(1)];
+  assert.ok(first.height > 100, "a long row should grow to fit its text");
+  const pane = await page.locator(".grid-scroller").boundingBox();
+  assert.ok(first.height <= pane.height, "a row should never be taller than the results pane");
+  assert.ok(Math.abs(first.y + first.height - second.y) < 1, "rows should stack without gaps or overlap");
+  const scroller = await page.locator(".grid-scroller").boundingBox();
+  const tools = await page.locator('.grid-body .grid-cell[data-r="0"][data-c="3"]').boundingBox();
+  assert.ok(tools.x + tools.width <= scroller.x + scroller.width + 1, "long-text columns should share the visible width");
+  assert.ok(first.width >= 300 && tools.width >= 300, "each long-text column should be wide enough to read");
+
+  const scrolled = await message.evaluate((cell) => { cell.scrollTop = 40; return cell.scrollTop; });
+  await message.click();
+  assert.equal(await message.evaluate((cell) => cell.scrollTop), scrolled, "selecting a cell should keep its scroll position");
+  assert.equal(await page.locator(".grid-inline-detail").count(), 0, "a click should not open a separate viewer");
+  const aligned = async () => page.evaluate(() => [...document.querySelectorAll(".grid-head")].every((head) => {
+    const cell = document.querySelector(`.grid-body .grid-cell[data-r="0"][data-c="${head.dataset.c}"]`);
+    return !cell || (Math.abs(head.getBoundingClientRect().left - cell.getBoundingClientRect().left) < 1 && Math.abs(head.offsetWidth - cell.offsetWidth) < 1);
+  }));
+  assert.ok(await aligned(), "headers should line up with their columns");
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.waitForTimeout(150);
+  assert.ok(await aligned(), "headers should stay lined up after the window resizes");
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.waitForTimeout(150);
+  await page.locator('.grid-head[data-c="1"]').click();
+  await page.locator('.grid-head[data-c="1"]').click();
+  await page.waitForFunction(() => document.querySelector('.grid-body .grid-cell[data-r="0"][data-c="0"]')?.textContent === "session-4");
+  assert.ok((await box(2)).height > 100, "sorting should keep each row's height with its row");
+
+  await page.locator(".grid-content-toggle").click();
+  assert.equal(await page.evaluate(() => localStorage.getItem("quackpad.gridView")), "compact", "the choice should persist");
+  assert.equal(Math.round((await box(1)).height), 24, "the compact view should return to one line per row");
+  await page.locator(".grid-content-toggle").click();
+});
+
+await test("the full view keeps short results at one line per row and stays fast", async () => {
+  await setText("select many");
+  await runKey();
+  const row = await page.locator('.grid-body .grid-cell[data-r="0"][data-c="1"]').boundingBox();
+  assert.equal(Math.round(row.height), 24);
+  const pressed = await page.locator(".grid-content-toggle").getAttribute("aria-pressed");
+  assert.equal(pressed, "true");
+  await page.locator(".grid-scroller").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.waitForFunction(() => document.querySelector('.grid-body .grid-cell[data-r="4999"]') !== null);
 });
 
 if (errors.length) {

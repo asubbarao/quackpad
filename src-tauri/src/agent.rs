@@ -283,7 +283,7 @@ fn hint_for(error: &str) -> String {
     } else if e.contains("signature") || e.contains("unsigned") {
         "That quackapi build is unsigned, and the store's DuckDB instance does not allow unsigned extensions."
     } else if e.contains("abi") || e.contains("version") {
-        "That quackapi build targets a different DuckDB than the one Quackpad bundles (1.5.5)."
+        "That quackapi build targets a different DuckDB than the one Quackpad bundles (2.0.0)."
     } else if e.contains("too old") || e.contains("queue") || e.contains("auth") {
         "This quackapi predates the CREATE QUEUE / CREATE AUTH features the routes are built on; \
          without them they would be unauthenticated or undeliverable."

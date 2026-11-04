@@ -4,9 +4,9 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-duckdb = { version = "=1.10505.0", features = ["bundled", "json", "parquet"] }
+duckdb = "=1.20000.0"
 # Enable named timezone rendering in DuckDB's Arrow result formatter.
-arrow = { version = "58", default-features = false, features = ["chrono-tz", "json"] }
+arrow = { version = "60", default-features = false, features = ["chrono-tz", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"

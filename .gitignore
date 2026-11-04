@@ -11,3 +11,5 @@ benchmarks/fresh/artifacts/
 benchmarks/fresh/.contract-staging
 tools/sql_review/output/
 integrations/system_mcp/.review/
+.DS_Store
+src-tauri/resources/libduckdb.dylib
