@@ -294,15 +294,14 @@ Then, in this folder:
 
 ```bash
 npm install
-cp "$(brew --prefix duckdb)/lib/libduckdb.dylib" src-tauri/resources/libduckdb.dylib
-install_name_tool -id @rpath/libduckdb.dylib src-tauri/resources/libduckdb.dylib
-codesign --force --sign - src-tauri/resources/libduckdb.dylib
-DUCKDB_LIB_DIR="$PWD/src-tauri/resources" npm run tauri build
+npm run tauri build
 ```
 
-Verify the source library reports exactly `v2.0.0` before packaging it. The app
-ends up in `src-tauri/target/release/bundle/macos/Quackpad.app` (drag it to
-/Applications). A `.dmg` is produced next to it under `bundle/dmg/`.
+The build downloads DuckDB's release library into `src-tauri/resources` (see
+`scripts/fetch-libduckdb.mjs`). The app ends up in
+`target/release/bundle/macos/Quackpad.app` (drag it to /Applications). A `.dmg`
+is produced next to it under `bundle/dmg/`. Building leaves about 2 GB in
+`target/`, none of which is committed.
 
 For development with hot reload: `npm run tauri dev`.
 
