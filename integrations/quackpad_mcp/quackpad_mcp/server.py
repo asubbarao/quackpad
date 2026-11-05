@@ -1,5 +1,6 @@
 """MCP tools delegate to the running app; they never create another SQL session."""
 
+import json
 from urllib.parse import quote
 
 from mcp.server.fastmcp import FastMCP
@@ -22,6 +23,44 @@ class SourceProvenance(BaseModel):
 
 def segment(value: str) -> str:
     return quote(value, safe="")
+
+
+# An MCP client disconnects a server that sends one very large message (Claude
+# Code at 16 MB). Quackpad keeps and shows the whole result; agents get a preview.
+RESULT_PREVIEW_BYTES = 1024 * 1024
+
+
+def bounded_result(result_json: str) -> str:
+    """Keeps the columns, the true row count and the first rows that fit."""
+    if len(result_json) <= RESULT_PREVIEW_BYTES:
+        return result_json
+    response = json.loads(result_json)
+    result = response.get("result") if isinstance(response, dict) else None
+    if not isinstance(result, dict) or not isinstance(result.get("rows"), list):
+        return json.dumps({"note": f"Result of {len(result_json)} bytes omitted; open it in Quackpad."})
+    kept, used = [], 0
+    for row in result["rows"]:
+        used += len(json.dumps(row))
+        if used > RESULT_PREVIEW_BYTES:
+            break
+        kept.append(row)
+    total = len(result["rows"])
+    result["rows"] = kept
+    result["agent_preview"] = (
+        f"First {len(kept)} of {total} rows, because the result is {len(result_json)} bytes. "
+        "Every row is in Quackpad; narrow the query with a WHERE to read specific rows here."
+    )
+    return json.dumps(response)
+
+
+def bounded(value):
+    """Applies bounded_result to every stored run in an agent response."""
+    if isinstance(value, list):
+        return [bounded(item) for item in value]
+    if isinstance(value, dict):
+        return {key: bounded_result(item) if key == "result_json" and isinstance(item, str) else bounded(item)
+                for key, item in value.items()}
+    return value
 
 
 @mcp.tool()
@@ -156,8 +195,8 @@ def quackpad_command(request_id: str) -> dict:
 
 @mcp.tool()
 def quackpad_run_status(run_id: str) -> dict:
-    """Read the immutable run snapshot, execution state and recorded result."""
-    return {"run": client.request("GET", f"/run/{segment(run_id)}")}
+    """Read the immutable run snapshot, execution state and a preview of its result (first 1 MB of rows)."""
+    return {"run": bounded(client.request("GET", f"/run/{segment(run_id)}"))}
 
 
 @mcp.tool()
@@ -170,7 +209,7 @@ def quackpad_cancel(run_id: str) -> dict:
 def quackpad_history(canvas_id: str) -> dict:
     """Read revision-bound run history and human review records."""
     path = f"/canvas/{segment(canvas_id)}"
-    return {"runs": client.request("GET", path + "/runs"),
+    return {"runs": bounded(client.request("GET", path + "/runs")),
             "reviews": client.request("GET", path + "/reviews")}
 
 
