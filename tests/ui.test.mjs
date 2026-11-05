@@ -1210,6 +1210,36 @@ await test("the full view keeps short results at one line per row and stays fast
   await page.waitForFunction(() => document.querySelector('.grid-body .grid-cell[data-r="4999"]') !== null);
 });
 
+await test("Cmd+S saves a canvas to a file, asking where the first time", async () => {
+  await page.click("#canvas-new");
+  const sql = "select saved_canvas";
+  await setText(sql);
+  await page.waitForFunction((sql) => Object.values(window.__mock.canvases).some((c) => c.sql === sql), sql);
+  const fileOf = (sql) => page.evaluate((sql) => Object.values(window.__mock.canvases).find((c) => c.sql === sql).file_path ?? null, sql);
+  await page.keyboard.press(`${MOD}+S`);
+  await page.waitForTimeout(100);
+  assert.equal(await fileOf(sql), null, "cancelling the dialog should leave the canvas unsaved");
+  await page.evaluate(() => { window.__mock.nextSavePath = "/tmp/saved_canvas.sql"; });
+  await page.keyboard.press(`${MOD}+S`);
+  await page.waitForFunction((sql) => Object.values(window.__mock.canvases).find((c) => c.sql === sql).file_path === "/tmp/saved_canvas.sql", sql);
+  await page.evaluate(() => { window.__mock.nextSavePath = null; });
+});
+
+await test("a run whose rows were dropped says so instead of showing OK", async () => {
+  await page.click("#canvas-new");
+  const sql = "select dropped_result";
+  await setText(sql);
+  await page.waitForFunction((sql) => Object.values(window.__mock.canvases).some((c) => c.sql === sql), sql);
+  const id = await page.evaluate((sql) => Object.values(window.__mock.canvases).find((c) => c.sql === sql).id, sql);
+  await canvasRunKey(id);
+  await page.evaluate((id) => {
+    const previous = window.__mock.canvasRuns[id].at(-1);
+    window.__mock.canvasRuns[id].push({ ...previous, id: "dropped-run", result: null, result_dropped: true });
+    window.__mock.emit("canvas-changed", { id });
+  }, id);
+  await page.waitForFunction(() => document.querySelector(".grid-message")?.textContent.includes("no longer kept"));
+});
+
 if (errors.length) {
   failures++;
   console.log("page errors:", errors.map(String));

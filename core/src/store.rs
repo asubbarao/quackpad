@@ -346,7 +346,6 @@ impl Store {
         let mut conn = Connection::open_with_flags(path, config)?;
         pads::backup_before_migration(&conn, path)?;
         migrate(&mut conn)?;
-        trim_oversized_results(&mut conn)?;
         recover_interrupted_runs(&mut conn, false)?;
         Ok(Self {
             conn: Mutex::new(conn),
@@ -367,7 +366,6 @@ impl Store {
         let mut conn = Connection::open_with_flags(path, config)?;
         pads::backup_before_migration(&conn, path)?;
         migrate(&mut conn)?;
-        trim_oversized_results(&mut conn)?;
         recover_interrupted_runs(&mut conn, true)?;
         let (journal, initialization_error) = match HistoryJournal::attach(&conn, &history_config) {
             Ok(journal) => (Some(journal), None),
@@ -1060,15 +1058,13 @@ impl Store {
                 to,
             });
         }
-        let result_json = result.map(|mut value| {
-            trim_result(&mut value);
-            value.to_string()
-        });
+        let result_json = result.map(|value| value.to_string());
         tx.execute(
             "UPDATE run_requests SET state = ?, result_json = ?, error = ?, finished_at = current_timestamp
              WHERE id = ? AND state = ?",
             params![to.as_str(), result_json, error, id, run.state.as_str()],
         )?;
+        drop_old_results(&tx, &run.canvas_id)?;
         enqueue_history(
             &tx,
             self.history_enabled,
@@ -1323,44 +1319,24 @@ fn record_history_error(conn: &Connection, event_id: &str, error: &str) -> Store
     Ok(())
 }
 
-/// The most result JSON one run keeps. A result beyond this is trimmed to its
-/// columns and count, at write time and again for anything older at open, so
-/// no stored result can ever be pushed whole into the window and freeze it.
-pub const RESULT_JSON_CAP: usize = 8 * 1024 * 1024;
+/// Results of a canvas saved to a file are kept. A canvas that was never saved
+/// keeps this many successful results; older ones are replaced by
+/// [`DROPPED_RESULT`] so the run still says what became of its rows.
+const UNSAVED_RESULTS_KEPT: i64 = 5;
+const DROPPED_RESULT: &str = r#"{"dropped":true}"#;
 
-/// Drops the rows of a run result that is over the cap, keeping what the run
-/// history shows: columns, elapsed time, and a note with the row count lost.
-pub fn trim_result(result: &mut serde_json::Value) -> bool {
-    if result.to_string().len() <= RESULT_JSON_CAP {
-        return false;
-    }
-    let Some(set) = result.get_mut("result").and_then(serde_json::Value::as_object_mut) else {
-        return false;
-    };
-    let rows = set.get("rows").and_then(serde_json::Value::as_array).map_or(0, Vec::len);
-    set.insert("rows".into(), serde_json::json!([]));
-    set.insert("row_count".into(), serde_json::json!(0));
-    set.insert("truncated".into(), serde_json::json!(true));
-    set.insert("note".into(), serde_json::json!(format!("{rows} rows not stored: the result was over {} MB", RESULT_JSON_CAP / 1024 / 1024)));
-    true
-}
-
-fn trim_oversized_results(conn: &mut Connection) -> StoreResult<()> {
-    let tx = conn.transaction()?;
-    let oversized = {
-        let mut stmt = tx.prepare("SELECT id, result_json FROM run_requests WHERE len(result_json) > ?")?;
-        let rows = stmt.query_map([RESULT_JSON_CAP as i64], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
-        rows.collect::<duckdb::Result<Vec<_>>>()?
-    };
-    for (id, json) in oversized {
-        let mut value: serde_json::Value = match serde_json::from_str(&json) {
-            Ok(value) => value,
-            Err(_) => serde_json::json!({"result": {"rows": []}}),
-        };
-        trim_result(&mut value);
-        tx.execute("UPDATE run_requests SET result_json = ? WHERE id = ?", params![value.to_string(), id])?;
-    }
-    tx.commit()?;
+fn drop_old_results(conn: &Connection, canvas_id: &str) -> StoreResult<()> {
+    conn.execute(
+        "UPDATE run_requests SET result_json = ? WHERE id IN (
+             SELECT id FROM (
+                 SELECT r.id, row_number() OVER (PARTITION BY r.canvas_id ORDER BY r.created_at DESC, r.id DESC) AS newest
+                 FROM run_requests r JOIN canvases c ON c.id = r.canvas_id
+                 WHERE c.id = ? AND c.file_path IS NULL AND r.state = 'succeeded'
+                   AND r.result_json IS NOT NULL AND r.result_json <> ?
+             ) WHERE newest > ?
+         )",
+        params![DROPPED_RESULT, canvas_id, DROPPED_RESULT, UNSAVED_RESULTS_KEPT],
+    )?;
     Ok(())
 }
 
@@ -2005,7 +1981,7 @@ mod tests {
     }
 
     #[test]
-    fn oversized_results_are_trimmed_at_write_and_at_open() {
+    fn results_are_kept_whole_and_only_unsaved_canvases_drop_old_ones() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("pad.duckdb");
         let huge = serde_json::json!({
@@ -2013,37 +1989,41 @@ mod tests {
             "result": {"columns": [{"name": "v", "type": "VARCHAR", "numeric": false}],
                        "rows": vec![vec!["x".repeat(64)]; 200_000], "row_count": 200_000, "truncated": false}
         });
-        assert!(huge.to_string().len() > RESULT_JSON_CAP);
-        let (written_id, raw_id) = {
-            let store = Store::open(&path).unwrap();
-            let initial = canvas(&store);
-            let make = || NewRunRequest {
-                canvas_id: initial.id.clone(),
-                revision: initial.revision,
-                content_hash: initial.content_hash.clone(),
+        let small = serde_json::json!({"result": {"columns": [], "rows": [], "row_count": 0, "truncated": false}});
+        let run = |store: &Store, canvas: &Canvas, result: serde_json::Value| {
+            let new = NewRunRequest {
+                canvas_id: canvas.id.clone(),
+                revision: canvas.revision,
+                content_hash: canvas.content_hash.clone(),
                 target: "local".into(),
                 selection: None,
                 requested_by: "human".into(),
             };
-            let written = store.create_run_request(make()).unwrap();
-            store.claim_run(&written.id).unwrap();
-            store.complete_run(&written.id, huge.clone()).unwrap();
-            // A result stored before the cap existed: written raw, behind the API.
-            let raw = store.create_run_request(make()).unwrap();
-            store.conn.lock().unwrap()
-                .execute("UPDATE run_requests SET state = 'succeeded', result_json = ? WHERE id = ?", params![huge.to_string(), raw.id])
-                .unwrap();
-            (written.id, raw.id)
+            let created = store.create_run_request(new).unwrap();
+            store.claim_run(&created.id).unwrap();
+            store.complete_run(&created.id, result).unwrap();
+            created.id
         };
+        let total = UNSAVED_RESULTS_KEPT as usize + 2;
+        let (unsaved_ids, saved_ids) = {
+            let store = Store::open(&path).unwrap();
+            let unsaved = canvas(&store);
+            let saved = canvas(&store);
+            store.bind_file(&saved.id, "/tmp/saved.sql", "hash").unwrap();
+            let unsaved_ids: Vec<String> = (0..total)
+                .map(|i| run(&store, &unsaved, if i + 1 == total { huge.clone() } else { small.clone() }))
+                .collect();
+            let saved_ids: Vec<String> = (0..total).map(|_| run(&store, &saved, small.clone())).collect();
+            (unsaved_ids, saved_ids)
+        };
+        // Results stay as they were across a restart; only running a canvas drops any.
         let store = Store::open(&path).unwrap();
-        for id in [written_id, raw_id] {
-            let result = store.get_run(&id).unwrap().unwrap().result.unwrap();
-            assert_eq!(result["result"]["rows"].as_array().unwrap().len(), 0);
-            assert_eq!(result["result"]["truncated"], true);
-            assert_eq!(result["result"]["columns"][0]["name"], "v");
-            assert!(result["result"]["note"].as_str().unwrap().starts_with("200000 rows not stored"));
-            assert!(result.to_string().len() < 4096);
-        }
+        let dropped = |id: &String| store.get_run(id).unwrap().unwrap().result.unwrap()["dropped"] == true;
+        let flags: Vec<bool> = unsaved_ids.iter().map(dropped).collect();
+        assert_eq!(flags, [true, true, false, false, false, false, false]);
+        assert!(saved_ids.iter().all(|id| !dropped(id)));
+        let newest = store.get_run(unsaved_ids.last().unwrap()).unwrap().unwrap().result.unwrap();
+        assert_eq!(newest["result"]["rows"].as_array().unwrap().len(), 200_000);
     }
 
     #[test]

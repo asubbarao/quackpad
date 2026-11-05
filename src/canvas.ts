@@ -277,7 +277,9 @@ export class CanvasManager {
 
   async save(): Promise<void> {
     const tab=this.activeTab();if(!tab)return;
-    if(tab.filePath)await this.saveFile();else await this.saveNow();
+    // Edits reach the store first, so cancelling the file dialog still keeps them.
+    if(!(await this.saveNow()))return;
+    await this.saveFile();
   }
 
   isActive(): boolean {
@@ -766,6 +768,9 @@ export class CanvasManager {
       statusText = `Error · rev ${run.revision}`;
       statusKind = "error";
       revealRange = range;
+    } else if (run.result_dropped) {
+      message = { text: "This result is no longer kept: an unsaved canvas keeps its latest 5. Run it again, or save the canvas to a file to keep its results.", kind: "info" };
+      statusText = `Result not kept · rev ${run.revision}`;
     } else if (run.result) {
       statusText = `${run.result.row_count.toLocaleString()} row${run.result.row_count === 1 ? "" : "s"} · rev ${run.revision}`;
     } else {

@@ -135,6 +135,8 @@ export interface CanvasSaveResult {
 }
 
 export interface CanvasRun {
+  /** The rows of this run were dropped under the unsaved canvas rule. */
+  result_dropped?: boolean;
   id: string;
   canvas_id: string;
   revision: number;
@@ -515,7 +517,7 @@ function mockBackend(): Backend {
       return state.repairReplacement ?? request.sql.replace(/\bseect\b/g, "select");
     },
 
-    async choosePath() { return null; },
+    async choosePath() { return (state as any).nextSavePath ?? null; },
     async padAction(request) {
       const id = String(request.id ?? "");
       switch (request.action) {
@@ -543,6 +545,7 @@ function mockBackend(): Backend {
         case "ui_load": return JSON.parse(localStorage.getItem("quackpad.tabs") ?? '{"tabs":[],"active":null}');
         case "ui_save": localStorage.setItem("quackpad.tabs", JSON.stringify(request.state)); return { ok: true };
         case "sync_files": return [];
+        case "save_file": (state.canvases[id] as any).file_path=request.path; return {path:request.path,revision:state.canvases[id].revision};
         case "draft": return { ok: true };
         case "state": return {target: "local", cwd: null};
         case "rename": state.canvases[id].title=String(request.title); return state.canvases[id];

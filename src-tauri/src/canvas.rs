@@ -67,6 +67,8 @@ pub struct CanvasRun {
     requested_by: String,
     /// The `ResultSet` of the last statement, exactly as `run_sql` returns it.
     result: Option<Value>,
+    /// The rows of this run were dropped under the unsaved canvas rule.
+    result_dropped: bool,
     /// The `RunError` that stopped the run, exactly as `run_sql` returns it.
     error: Option<Value>,
     elapsed_ms: f64,
@@ -564,6 +566,7 @@ fn run_record(run: RunRequest) -> CanvasRun {
         target: run.target,
         requested_by: run.requested_by,
         result: field("result"),
+        result_dropped: response.get("dropped").and_then(Value::as_bool).unwrap_or(false),
         error: field("error").or_else(|| {
             unfinished.map(|m| json!({"message": m, "statement_index": 0, "start": 0, "end": 0}))
         }),
