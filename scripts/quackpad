@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Drive the running Quackpad from a shell or an agent.
+#
+# Quackpad keeps one DuckDB session open for as long as the window is, so
+# everything the person has attached, SET or created is visible here and
+# anything done here is visible to them. Opening a separate DuckDB connection
+# would see none of it, which is the whole reason this exists.
+#
+# The app writes its port and token to agent.json when it starts.
+set -euo pipefail
+
+CONFIG="${QUACKPAD_DIR:-$HOME/Library/Application Support/dev.quackpad.app}/agent.json"
+mode=agent
+if [ -r "$CONFIG" ] && jq -e '.ok == true and (.url | type == "string") and (.token | type == "string")' "$CONFIG" >/dev/null; then
+  url=$(jq -r .url "$CONFIG")
+  token=$(jq -r .token "$CONFIG")
+else
+  # The installed pad-route build predates the authenticated agent API. Its
+  # agent.json can be a stale failed-launch report from a different process.
+  # Opt into that known API only after the route itself answers successfully.
+  url=${QUACKPAD_URL:-http://127.0.0.1:9449}
+  if ! curl -fsS --max-time 2 "$url/pad/consoles" >/dev/null 2>&1; then
+    echo "No usable Quackpad agent API. Set QUACKPAD_URL to the running pad-route server or start the current app." >&2
+    [ ! -r "$CONFIG" ] || jq -r '.error // empty, .hint // empty' "$CONFIG" >&2
+    exit 1
+  fi
+  mode=pad_routes
+fi
+
+api() { # api METHOD PATH [JSON-BODY]
+  if [ "$mode" = pad_routes ]; then
+    curl -fsS --max-time 10 -X "$1" "$url$2" -H "Content-Type: application/json" ${3+--data-binary "$3"}
+  else
+    curl -fsS --max-time 10 -X "$1" "$url$2" \
+      -H "Authorization: Bearer $token" \
+      -H "Content-Type: application/json" \
+      ${3+--data-binary "$3"}
+  fi
+}
+
+# Builds a JSON object from key=value pairs, so callers never hand-escape SQL.
+obj() { /usr/bin/python3 -c '
+import json, sys
+out = {}
+for arg in sys.argv[1:]:
+    k, _, v = arg.partition("=")
+    out[k] = {"true": True, "false": False}.get(v, v)
+print(json.dumps(out))' "$@"; }
+
+cmd=${1:-status}
+shift || true
+if [ "$mode" = pad_routes ]; then
+  case "$cmd" in
+    status|consoles)
+      echo "Quackpad pad-route API: $url" >&2
+      curl -fsS --max-time 10 "$url/pad/consoles" ;;
+    open)
+      [ "$#" -ge 2 ] || { echo 'usage: quackpad open <console_id> <title> [agent_type]' >&2; exit 2; }
+      api POST /pad/open "$(obj "console_id=$1" 'kind=agent' "agent_type=${3:-agent}" 'owner=local' "title=$2")" ;;
+    save)
+      [ "$#" -ge 2 ] || { echo 'usage: quackpad save <console_id> <sql>' >&2; exit 2; }
+      console_id=$1; shift
+      api POST /pad/save "$(obj "console_id=$console_id" "page=$*" 'reason=agent' "saved_by=$console_id")" ;;
+    page)
+      [ "$#" -eq 1 ] || { echo 'usage: quackpad page <console_id>' >&2; exit 2; }
+      curl -fsS --max-time 10 "$url/pad/page/$1" ;;
+    *)
+      echo "'$cmd' needs the current authenticated app API; this running build serves only pad routes at $url." >&2
+      exit 2 ;;
+  esac
+  exit
+fi
+case "$cmd" in
+  status)    api GET  /status ;;
+  show)
+    [ "$#" -ge 1 ] || { echo 'usage: quackpad show <sql|-> [pad_id expected_revision [title]]' >&2; exit 2; }
+    sql=$1; [ "$sql" != '-' ] || sql=$(cat)
+    id=${2:-}; revision=${3:-}; title=${4:-Agent scratch}
+    if [ -n "$id" ] && [ -z "$revision" ]; then echo 'expected_revision required when updating a pad' >&2; exit 2; fi
+    body=$(jq -cn --arg id "$id" --arg sql "$sql" --arg title "$title" \
+      --arg client "${QUACKPAD_CLIENT:-agent}" --arg session_id "${QUACKPAD_SESSION_ID:-}" \
+      --arg cwd "${QUACKPAD_CWD:-}" --argjson revision "${revision:-null}" \
+      '{request:{action:"show",id:$id,sql:$sql,title:$title,client:$client,session_id:($session_id|if length>0 then . else null end),cwd:($cwd|if length>0 then . else null end),expected_revision:$revision}}')
+    submitted=$(api POST /pad "$body")
+    job=$(jq -r '.[0].request_id // empty' <<<"$submitted")
+    [ -n "$job" ] || { echo "$submitted" >&2; exit 1; }
+    for _ in {1..50}; do
+      result=$(api GET "/command/$job")
+      status=$(jq -r '.[0].status' <<<"$result")
+      if [ "$status" = done ]; then
+        payload=$(jq -c '.[0].response | fromjson' <<<"$result")
+        echo "$payload"
+        jq -e '.ok == true' >/dev/null <<<"$payload" || exit 1
+        exit 0
+      fi
+      if [ "$status" = failed ] || [ "$status" = unknown ]; then
+        jq -r '.[0].error // .[0].response // "Quackpad show failed"' <<<"$result" >&2
+        exit 1
+      fi
+      sleep 0.2
+    done
+    echo "Quackpad show request $job is still running; inspect it with scripts/quackpad command $job" >&2
+    exit 1 ;;
+  canvases)  api GET  /canvases ;;
+  inbox)     api GET  /inbox ;;
+  messages)  api GET  "/canvas/$1/messages" ;;
+  canvas)    api GET  "/canvas/$1" ;;
+  create)
+    [ "$#" -ge 2 ] || { echo 'usage: quackpad create <title> <sql> [client] [session_id]' >&2; exit 2; }
+    title=$1; sql=$2; client=${3:-agent}; session_id=${4:-}
+    api POST /canvas/create "$(obj "title=$title" "sql=$sql" "client=$client" "session_id=$session_id")" ;;
+  save-canvas)
+    [ "$#" -eq 3 ] || { echo 'usage: quackpad save-canvas <id> <expected_revision> <sql>' >&2; exit 2; }
+    api POST /canvas/save "$(obj "canvas_id=$1" "expected_revision=$2" "sql=$3")" ;;
+  focus)
+    [ "$#" -eq 1 ] || { echo 'usage: quackpad focus <id>' >&2; exit 2; }
+    api POST /focus "$(obj "canvas_id=$1")" ;;
+  request)
+    [ "$#" -eq 3 ] || { echo 'usage: quackpad request <id> <recipient> <body>' >&2; exit 2; }
+    canvas=$(api GET "/canvas/$1")
+    message=$(jq -cn --arg id "$1" --arg recipient "$2" --arg body "$3" \
+      --argjson revision "$(jq '.[0].revision' <<<"$canvas")" \
+      --arg hash "$(jq -r '.[0].content_hash' <<<"$canvas")" \
+      '{message:{canvas_id:$id,revision:$revision,content_hash:$hash,start_utf16:null,end_utf16:null,run_id:null,recipient:$recipient,body:$body}}')
+    api POST /message "$message" ;;
+  catalog)   api POST /catalog '{}' ;;
+  command)   api GET  "/command/$1" ;;
+  resolve)   api POST /pad "$(/usr/bin/python3 -c 'import json,sys;print(json.dumps({"request":{"action":"resolve","reference":sys.argv[1]}}))' "$1")" ;;
+  feedback)  api POST /pad "$(/usr/bin/python3 -c 'import json,sys;print(json.dumps({"request":{"action":"feedback_list","id":sys.argv[1]}}))' "$1")" ;;
+  pad)       curl -fsS -X POST "$url/pad" -H "Authorization: Bearer $token" -H "Content-Type: application/json" --data-binary @- ;;
+  page)      api GET  /page ;;
+  run)       api POST /run       "$(obj "sql=$*")" ;;
+  set-page)  api POST /page      "$(obj "text=$*")" ;;
+  target)    api POST /target    "$(obj "target=$1")" ;;
+  connect)   api POST /connect   "$(obj "$@")" ;;
+  cancel)    api POST /cancel ;;
+  reconnect) api POST /reconnect ;;
+  *)
+    cat >&2 <<'USAGE'
+usage: quackpad <command>
+
+  status                      where statements run, and what is attached
+  show <sql|-> [id revision [title]]  create/update and focus a pad in one call
+  canvases                    list agent-readable pads
+  inbox                       recent pad requests addressed to agents
+  messages <id>               read a pad's revision-bound requests
+  canvas <id>                 read one pad and its saved SQL
+  create <title> <sql> [client] [session_id]  create a shared pad
+  save-canvas <id> <revision> <sql>  revision-checked save
+  focus <id>                  open that pad in the app window
+  request <id> <recipient> <body>  send a revision-bound pad request
+  consoles                    list consoles on the installed pad-route build
+  open <console_id> <title> [agent_type]   open a separate agent console there
+  save <console_id> <sql>      save that console's SQL there
+  page <console_id>           read that console there
+  run <sql>                   run in the person's live session
+  catalog                     databases, schemas, tables, columns, functions
+  command <id>                inspect a submitted command and its result
+  resolve <id|link>            submit a lookup of SQL and private review feedback
+  feedback <id>               submit a lookup of saved review notes and images
+  pad < request.json          submit a structured {"request":{"action":...}} body
+                              poll the returned request_id with command <id>
+  page                        read what is in the editor
+  set-page <sql>              replace the editor's page (the window updates)
+  target <name|local>         send statements to a server, or run them locally
+  connect name=dev kind=quack dsn=quack:localhost:9494 token=... [read_only=true] [persist=false]
+                              attach a database and remember it for next launch
+                              kinds: quack postgres mysql sqlite duckdb
+  cancel                      stop the running query
+  reconnect                   fresh session, rerunning the startup SQL
+USAGE
+    exit 2 ;;
+esac

@@ -1,0 +1,11 @@
+node_modules/
+dist/
+target/
+src-tauri/gen/
+src-tauri/resources/libduckdb.dylib
+tests/*.png
+*.tmp.mjs
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
