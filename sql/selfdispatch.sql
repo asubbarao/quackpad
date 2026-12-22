@@ -17,11 +17,11 @@ SELECT line->>'out' AS out FROM fired, UNNEST(rs) u(r), UNNEST(sd_rows(r)) v(lin
 
 -- V2: per-row git_read (literal-only TVF) joined back onto git_tree
 SELECT '--- V2 per-row git_read' AS v;
-WITH files AS (SELECT file_path, git_uri FROM git_tree('/Users/aloksubbarao/Desktop/quackpad') WHERE kind='file' AND file_path LIKE 'sql/%'),
+WITH files AS (SELECT file_path, git_uri FROM git_tree('.') WHERE kind='file' AND file_path LIKE 'sql/%'),
 fired AS (SELECT file_path, sd(format('SELECT length(text) AS n FROM git_read(''{}'')', git_uri)) AS r FROM files)
 SELECT file_path, (sd_rows(r)[1])->>'n' AS chars, r->>'status' AS status FROM fired;
 
--- V3: the shape Alok described: describe a table, build "select <cols> limit 4", fire it
+-- V3: describe a table, build "select <cols> limit 4", fire it
 SELECT '--- V3 describe -> select cols limit 4' AS v;
 WITH cols AS (SELECT 'SELECT ' || string_agg(column_name || '::' || data_type, ', ') || ' FROM duckdb_settings() LIMIT 4' AS sql FROM (SELECT column_name, data_type FROM information_schema.columns WHERE table_name='duckdb_settings' LIMIT 3)),
 fired AS (SELECT array_agg(sd(sql)) rs FROM cols)

@@ -1,6 +1,7 @@
 // Drives the built frontend (mock backend) in Chromium.
 // Usage: npm run build && npm run test:ui
 // First time on a machine: npx playwright install chromium
+// (or set CHROMIUM_PATH to a Chromium you already have)
 import { createRequire } from "node:module";
 import { execSync, spawn } from "node:child_process";
 import assert from "node:assert/strict";
@@ -24,7 +25,7 @@ await new Promise((resolve, reject) => {
   setTimeout(() => reject(new Error("preview timeout")), 20000);
 });
 
-const browser = await playwright.chromium.launch();
+const browser = await playwright.chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
 // The tests before the full-view ones exercise the compact grid and its value tray.
 await page.addInitScript(() => {
@@ -330,7 +331,6 @@ await test("feature board exposes concrete status, evidence, and gaps", async ()
   assert.match(await board.textContent(), /PAD-025 · Run-scope semantics — decision needed[\s\S]*planned/);
   assert.match(await board.textContent(), /PAD-035 · Session truth from agent_data[\s\S]*partial/);
   assert.match(await board.textContent(), /Terminal mode pad[\s\S]*planned/);
-  assert.match(await board.textContent(), /docs\/sources\/claude-working-pad\.sql:L43/);
   assert.equal(await board.locator(".feature-card h3").evaluateAll((titles) => titles.filter((title) => /^PAD-\d{3}/.test(title.textContent ?? "")).length), 35);
   const statuses = await board.locator(".feature-card").evaluateAll((cards) => cards.map((card) => card.getAttribute("data-status")));
   assert.ok(statuses.every((status) => ["implemented", "in progress", "partial", "planned"].includes(status)), statuses.join(", "));

@@ -10,7 +10,9 @@ Independent of the assertion, evaluating queue mutations during optimization
 is incorrect. The patch fixes their extension declarations; the application
 also refuses to start its listener if any queue mutation lacks side effects.
 
-The matching test artifact is built from DuckDB v1.5.5 and this patch. It is
-separate from the unpatched 1.5.4 benchmark artifact. Apply the patch to the
-quackapi source and rebuild its loadable extension for the app's DuckDB ABI.
-The patch has not yet been merged upstream.
+Apply the patch to the quackapi source at that revision and build its
+loadable extension for the DuckDB version the app uses (2.0.0). Then set
+`quackapi_path` in Quackpad's `settings.json` to the built
+`quackapi.duckdb_extension`. The patch was written against a DuckDB 1.5.5
+build and had not been merged upstream when Quackpad's development stopped;
+check upstream first, since a newer quackapi may no longer need it.

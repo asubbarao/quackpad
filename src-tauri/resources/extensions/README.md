@@ -2,8 +2,8 @@
 
 `agent_data.duckdb_extension` is a macOS arm64 build verified on stable DuckDB
 2.0.0. Its source is `asubbarao/agent_data_duckdb`, base commit `6de37d3`, with
-the local changes in `~/worktrees/agent-data-quackpad-2`: Rust bindings pinned
-to `1.20000.0` and an explicitly versioned stable C API entrypoint.
+two local changes: Rust bindings pinned to `1.20000.0` and an explicitly
+versioned stable C API entrypoint.
 The `v1.5.6` metadata declares that C API's compatibility floor; it does not
 pin the host engine to 1.5.6. The prior unstable 1.5.5 artifact could not load
 on 2.0.0. The replacement was loaded and queried on the stable 2.0.0 host

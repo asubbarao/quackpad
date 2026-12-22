@@ -16,10 +16,10 @@ ATTACH IF NOT EXISTS 'ducklake:~/.duck/pad.ducklake' AS pad (DATA_PATH '~/.duck/
 -- ── tables ───────────────────────────────────────────────────────────────────
 -- DuckLake: no PRIMARY KEY / DEFAULT, so keys are uuidv7() and timestamps are
 -- written explicitly by every writer. Ids are VARCHAR so they can carry a
--- prefix that says who minted them ('claude:<session>', 'human:alok').
+-- prefix that says who minted them ('claude:<session>', 'human:ada').
 
 CREATE TABLE IF NOT EXISTS pad.consoles (
-    console_id  VARCHAR,     -- 'human:alok' | 'claude:1a10230a-…' (read_conversations().session_id)
+    console_id  VARCHAR,     -- 'human:ada' | 'claude:1a10230a-…' (read_conversations().session_id)
     kind        VARCHAR,     -- 'human' | 'agent'
     agent_type  VARCHAR,     -- 'claude' | 'codex' | … | NULL for a human
     owner       VARCHAR,     -- who opened it
@@ -230,7 +230,7 @@ WHERE name NOT IN (SELECT name FROM pad.themes);
 --
 -- open a console (idempotent by console_id):
 --   INSERT INTO pad.consoles
---   SELECT 'claude:SESSION', 'agent', 'claude', 'alok', 'ast × personal', 'codebase-ast', 'local', now(), NULL
+--   SELECT 'claude:SESSION', 'agent', 'claude', 'ada', 'ast × personal', 'codebase-ast', 'local', now(), NULL
 --   WHERE NOT EXISTS (SELECT 1 FROM pad.consoles WHERE console_id = 'claude:SESSION');
 --
 -- save the page (next version number, no race for a single writer per console):
@@ -250,15 +250,15 @@ WHERE name NOT IN (SELECT name FROM pad.themes);
 --   1. new pad.versions row with the line rewritten to
 --      '--# ✅ claude:SESSION · v4 · <ack note>'   (reason = 'ack')
 --   2. INSERT INTO pad.messages VALUES
---      (uuidv7()::VARCHAR, 'human:alok', 'ack', 'claude:SESSION', NULL, '<the --# text>', 12, 3, now(),
+--      (uuidv7()::VARCHAR, 'human:ada', 'ack', 'claude:SESSION', NULL, '<the --# text>', 12, 3, now(),
 --       'claude:SESSION', now(), '<ack note>');
 --
 -- keep a good query:
 --   INSERT INTO pad.good_queries VALUES
---   (uuidv7()::VARCHAR, NULL, 'human:alok', 3, 'RUN_ID', 'SELECT …', 'why it is good', ['ducklake'], 'human:alok', now(), false);
+--   (uuidv7()::VARCHAR, NULL, 'human:ada', 3, 'RUN_ID', 'SELECT …', 'why it is good', ['ducklake'], 'human:ada', now(), false);
 -- edit its note:   same INSERT with replaces = old signature.
 -- forget it:       same INSERT with replaces = old signature, deleted = true.
 --
 -- time travel (DuckLake): the page before a /clear at snapshot N
---   FROM pad.versions AT (VERSION => N) WHERE console_id = 'human:alok';
+--   FROM pad.versions AT (VERSION => N) WHERE console_id = 'human:ada';
 --   FROM ducklake_snapshots('pad');

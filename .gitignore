@@ -2,14 +2,10 @@ node_modules/
 dist/
 target/
 src-tauri/gen/
+src-tauri/resources/libduckdb.dylib
 tests/*.png
 *.tmp.mjs
 __pycache__/
 *.pyc
 .venv/
-benchmarks/fresh/artifacts/
-benchmarks/fresh/.contract-staging
-tools/sql_review/output/
-integrations/system_mcp/.review/
 .DS_Store
-src-tauri/resources/libduckdb.dylib

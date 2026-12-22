@@ -188,8 +188,6 @@ main {
 .feature-card h3 { margin: 0 0 8px; padding-right: 120px; font-size: 13px; }
 .feature-card p { margin: 5px 0 0; line-height: 1.4; }
 .feature-card .feature-evidence, .feature-card .feature-gap { color: var(--muted); font-size: 11px; }
-.feature-sources { margin-top: 7px; padding-top: 5px; border-top: 1px solid var(--border); color: var(--muted); font: 11px/1.4 var(--mono); }
-.feature-sources p { overflow-wrap: anywhere; }
 .feature-status {
   position: absolute;
   top: 12px;

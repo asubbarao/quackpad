@@ -26,7 +26,7 @@ inspect command, run and canvas history before retrying.
 
 ## Tools
 
-The adapter exposes 20 tools:
+The adapter exposes 23 tools:
 
 | Tool | Result |
 | --- | --- |
@@ -64,7 +64,7 @@ not approve SQL, a diff, a merge or publication.
 The app's session and control queues require enqueue, ack, nack and renew to be
 declared `VOLATILE`. The native app refuses to start the listener when an
 artifact reports any of these mutations without side effects. Until the change
-lands upstream, use the DuckDB 1.5.5-compatible artifact built with
+lands upstream, build Quackapi for the DuckDB version the app uses (2.0.0) with
 [`../quackapi/queue-volatility.patch`](../quackapi/queue-volatility.patch); see
 [`../quackapi/README.md`](../quackapi/README.md) for the pinned source revision.
 The editor and stored canvases can still open if the listener fails, but MCP
