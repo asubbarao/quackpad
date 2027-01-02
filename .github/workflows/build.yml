@@ -40,7 +40,9 @@ jobs:
       - name: Browser tests
         run: npx playwright install --with-deps chromium && npm run test:ui
 
+  # Only by hand (Actions > build > Run workflow): nothing starts a Mac machine by itself. Run it on a tag to release.
   macos:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     permissions:
       contents: write
